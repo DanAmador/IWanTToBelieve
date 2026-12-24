@@ -1,0 +1,157 @@
+// Uniforms, noise, terrain, wind and light: everything the crop, ground, canopy and trees have in common.
+import * as THREE from 'three';
+import { Fn, uniform, texture, vec2, vec3, vec4, float, uint, hash, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, acos, floor, step } from 'three/tsl';
+
+export const FIELD_SIZE = 64, FIELD_RES = 1024, FIELD_HALF = 200, TURN = 0.35;
+const col = c => uniform(new THREE.Color(c)), v3 = (...a) => uniform(new THREE.Vector3(...a));
+export const U = {
+  progress: uniform(1), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
+  // The crop, set from crops.js
+  height: uniform(0.9), stem: col('#a88a4a'), head: col('#c08a3a'), leaf: col('#a08a4c'), petal: col('#f0c810'), laid: col('#cfae6c'),
+  green: col('#8a9a3c'), canopy: col('#b4823a'), patchy: uniform(0.6), sigma: v3(1.1, 1.7, 2.9), through: col('#ffc060'), rowGap: uniform(0.125), rowDepth: uniform(0.1), rough: uniform(1),
+  thickness: uniform(1), mess: uniform(0.5), shine: uniform(0.6), glow: uniform(1), occlusion: uniform(1),
+  // Light
+  sunDir: v3(0, 1, 0), sunCol: col('#fff'), ambCol: col('#fff'), skySun: uniform(new THREE.Vector2(1, 0)), night: uniform(0), haze: uniform(0.00042), clouds: uniform(0.5),
+  soil: col('#4b3626'),
+  // View
+  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), debug: uniform(0),
+};
+
+// ---- Noise -------------------------------------------------------------------------------------
+function whiteNoise() {
+  const n = 256, d = new Uint8Array(n * n * 4); let s = 1234567;
+  for (let i = 0; i < d.length; i++) { s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) | 0; d[i] = s >>> 24; }
+  return finish(new THREE.DataTexture(d, n, n));
+}
+function finish(t) {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+}
+// Four independent tiling gradient fractals. Smooth to the second derivative, so nothing built on them shows a grid.
+function cloudNoise() {
+  const n = 512, out = new Uint16Array(n * n * 4), base = 4, ch = new Float32Array(n * n);
+  for (let c = 0; c < 4; c++) {
+    let lo = 9, hi = -9; ch.fill(0);
+    for (let o = 0, f = base, a = 1; o < 6; o++, f *= 2, a *= 0.5) {
+      const g = new Float32Array(f * f * 2); let s = (c * 7919 + o * 104729 + 17) | 0;
+      for (let i = 0; i < f * f; i++) { s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) | 0; const r = (s >>> 0) / 4294967296 * 6.2832; g[i * 2] = Math.cos(r); g[i * 2 + 1] = Math.sin(r); }
+      for (let y = 0; y < n; y++) {
+        const fy = (y + 0.5) * f / n, y0 = Math.floor(fy), ty = fy - y0, sy = ty * ty * ty * (ty * (ty * 6 - 15) + 10), r0 = (y0 % f) * f, r1 = ((y0 + 1) % f) * f;
+        for (let x = 0; x < n; x++) {
+          const fx = (x + 0.5) * f / n, x0 = Math.floor(fx), tx = fx - x0, sx = tx * tx * tx * (tx * (tx * 6 - 15) + 10), xa = x0 % f, xb = (x0 + 1) % f;
+          const A = (r0 + xa) * 2, B = (r0 + xb) * 2, C = (r1 + xa) * 2, D = (r1 + xb) * 2;
+          const p = g[A] * tx + g[A + 1] * ty, q = g[B] * (tx - 1) + g[B + 1] * ty, u = g[C] * tx + g[C + 1] * (ty - 1), v = g[D] * (tx - 1) + g[D + 1] * (ty - 1);
+          ch[y * n + x] += a * (p + (q - p) * sx + (u + (v - u) * sx - p - (q - p) * sx) * sy);
+        }
+      }
+    }
+    for (const v of ch) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (let i = 0; i < ch.length; i++) out[i * 4 + c] = THREE.DataUtils.toHalfFloat((ch[i] - lo) / (hi - lo));
+  }
+  return finish(new THREE.DataTexture(out, n, n, THREE.RGBAFormat, THREE.HalfFloatType));
+}
+export const whiteTex = whiteNoise(), cloudTex = cloudNoise();
+export const fbm = (p, metres) => texture(cloudTex, p.div(metres)).level(0);   // safe in vertex shaders
+export const fbmMip = (p, metres) => texture(cloudTex, p.div(metres));          // fragments only: fades with distance, no shimmer
+export const speck = (p, metres) => texture(whiteTex, p.div(metres * 256));     // `metres` per grain
+
+// ---- The formation -----------------------------------------------------------------------------
+export const fieldTex = new THREE.DataTexture(new Uint16Array(FIELD_RES * FIELD_RES * 4), FIELD_RES, FIELD_RES, THREE.RGBAFormat, THREE.HalfFloatType);
+fieldTex.magFilter = fieldTex.minFilter = THREE.LinearFilter;
+export function setField(f32) { const d = fieldTex.image.data; for (let i = 0; i < d.length; i++) d[i] = THREE.DataUtils.toHalfFloat(f32[i]); fieldTex.needsUpdate = true; }
+export const field = p => texture(fieldTex, p.div(FIELD_SIZE).add(0.5)).level(0);
+const reached = (f, late) => { const t = f.z.mul(0.93).add(0.012).add(late); return smoothstep(t, t.add(0.05), U.progress); };
+// How far down the crop is at this point now. Purely a function of progress, so scrubbing is exact.
+export const fallen = (f, edge, late) => reached(f, late).mul(smoothstep(-0.04, 0.04, f.w.add(edge)));
+
+// ---- Land --------------------------------------------------------------------------------------
+const CT = Math.cos(TURN), ST = Math.sin(TURN);
+export const toField = p => vec2(p.x.mul(CT).add(p.y.mul(ST)), p.y.mul(CT).sub(p.x.mul(ST)));
+export const toWorld = q => vec2(q.x.mul(CT).sub(q.y.mul(ST)), q.x.mul(ST).add(q.y.mul(CT)));
+export const cpuToField = (x, z) => [x * CT + z * ST, z * CT - x * ST], cpuToWorld = (u, v) => [u * CT - v * ST, u * ST + v * CT];
+
+// Written once for the CPU (cameras, culling, trees) and once for the GPU. Keep the two in step.
+export const terrainAt = (x, z) => {
+  const far = Math.min(1, Math.max(0, (Math.hypot(x, z) - 260) / 1500));
+  return 1.9 * Math.sin(x * 0.017 + 1) * Math.cos(z * 0.014) + 0.6 * Math.sin(x * 0.036 + z * 0.027)
+    + far * far * (3 - 2 * far) * (58 + 44 * Math.sin(x * 0.0024 + 2) * Math.cos(z * 0.0021 + 0.4) + 19 * Math.sin(x * 0.0061 - z * 0.0047) + 5 * Math.sin(x * 0.013 + z * 0.011));
+};
+export const terrain = p => {
+  const far = clamp(length(p).sub(260).div(1500), 0, 1);
+  return sin(p.x.mul(0.017).add(1)).mul(cos(p.y.mul(0.014))).mul(1.9).add(sin(p.x.mul(0.036).add(p.y.mul(0.027))).mul(0.6))
+    .add(far.mul(far).mul(far.mul(-2).add(3)).mul(sin(p.x.mul(0.0024).add(2)).mul(cos(p.y.mul(0.0021).add(0.4))).mul(44).add(58)
+      .add(sin(p.x.mul(0.0061).sub(p.y.mul(0.0047))).mul(19)).add(sin(p.x.mul(0.013).add(p.y.mul(0.011))).mul(5))));
+};
+// Tractor lines: pairs of wheel tracks every 24 m. 0 in a track, 1 in crop. Takes field coordinates.
+export const tramline = q => smoothstep(0.15, 0.26, fract(q.x.add(sin(q.y.mul(0.021)).mul(0.5)).add(7).div(24)).sub(0.5).mul(24).abs().sub(0.95).abs());
+export const inField = q => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs(), q.y.abs())).oneMinus();
+
+// Slow variation across the field: x is soil (height and ripeness), y is finer clumping, z and w are spare.
+export const patches = p => fbm(p, 104);
+export const cropTop = pt => pt.x.sub(0.5).mul(0.42).add(pt.y.sub(0.5).mul(0.3)).add(1);
+const canopyAt = p => { const f = field(p), q = toField(p); return fallen(f, float(0), float(0)).mul(0.9).oneMinus().mul(tramline(q)).mul(inField(q)).mul(cropTop(patches(p))).mul(U.height); };
+
+// Gusts: long warped fronts moving downwind with smaller eddies riding on them. Returns 0..about 1.
+export const gustAt = p => {
+  const w = U.windDir, a = dot(p, w), b = p.y.mul(w.x).sub(p.x.mul(w.y)), t = U.time;
+  const warp = fbm(p.sub(w.mul(t.mul(1.2))), 210).zw.sub(0.5);
+  const front = fbm(vec2(a.sub(t.mul(5.5)), b.mul(0.55)).add(warp.mul(58)), 190).x;
+  const eddy = fbm(p.sub(w.mul(t.mul(3.4))).add(warp.mul(21)), 47).y;
+  return smoothstep(0.36, 0.8, front).mul(0.72).add(smoothstep(0.35, 0.85, eddy).mul(0.42));
+};
+
+// ---- Light -------------------------------------------------------------------------------------
+export const cloudShade = p => smoothstep(0.5, 0.66, fbm(p.add(vec2(U.time.mul(5), U.time.mul(2))), 1500).z).mul(U.clouds).mul(0.62).oneMinus();
+
+// Sunlight after passing through the crop between here and the sun. Each colour fades at its own rate, which is what
+// turns light gold (or green) inside the stand: the cheap form of light scattering through leaves.
+export const sunThrough = Fn(([p, y]) => {
+  const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat), dir = U.sunDir.xz.div(flat);
+  const reach = clamp(U.height.mul(1.25).sub(y).div(rise), 0.02, 12).toVar(), depth = float(0).toVar();
+  for (const [s, w] of [[0.03, 0.07], [0.12, 0.12], [0.28, 0.2], [0.52, 0.27], [0.83, 0.34]]) {
+    const d = reach.mul(s);
+    depth.addAssign(smoothstep(-0.1, 0.14, canopyAt(p.add(dir.mul(d))).sub(y.add(d.mul(rise)))).mul(w));
+  }
+  return exp(U.sigma.mul(depth.mul(reach).mul(sqrt(rise.mul(rise).add(1))).negate())).mul(cloudShade(p));
+});
+
+// How much sky a point sees. Standing crop darkens with depth, but light leaks in sideways from any cut edge, and
+// laid crop darkens at the foot of the wall. The field map stores distance to every edge, so this needs no screen pass.
+export const skySeen = (f, y, ease, pile) => {
+  const depth = max(U.height.sub(y), 0).div(U.height), inside = exp(depth.mul(depth.mul(0.8).add(1.5)).negate());
+  const leak = exp(min(f.w, 0).mul(1.5)).mul(reached(f, float(0))).mul(0.5);
+  const floorLight = pile.mul(0.7).add(0.3).mul(mix(float(0.42), float(1), smoothstep(-0.1, 1.5, f.w.div(U.height))));
+  return mix(float(1), mix(max(inside, leak), floorLight, ease), U.occlusion);
+};
+
+// One lighting model for every plant part. T runs along the fibre, n faces the viewer, leafy 0 = round stem, 1 = flat blade.
+export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1) }) => {
+  const L = U.sunDir, TL = dot(T, L), TV = dot(T, V), across = sqrt(max(TL.mul(TL).oneMinus(), 0));
+  const same = dot(normalize(L.sub(T.mul(TL)).add(1e-4)), normalize(V.sub(T.mul(TV)).add(1e-4))).mul(0.5).add(0.5);
+  const nl = dot(n, L), towards = max(dot(V, L).negate(), 0), forward = towards.mul(towards).mul(towards);
+  const direct = mix(across.mul(same.mul(0.72).add(0.28)).mul(0.85), clamp(nl.mul(0.72).add(0.28), 0, 1), leafy);
+  // Light that went in the far side and came out this one: deeper in colour, strongest looking into the sun.
+  const lum = dot(albedo, vec3(0.33)), deep = mix(albedo, albedo.mul(albedo).div(lum.add(0.04)), 0.45).mul(U.through).mul(0.95);
+  const passed = deep.mul(mix(same.oneMinus().mul(0.4), clamp(nl.mul(-0.75).add(0.25), 0, 1), leafy)).mul(forward.mul(1.5).add(0.5)).mul(U.glow);
+  const H = normalize(L.add(V)), TH = dot(T, H), sheen = pow(sqrt(max(TH.mul(TH).oneMinus(), 0)), 60).mul(across).mul(gloss).mul(U.shine).mul(0.3);
+  const bounce = U.sunCol.mul(max(L.y, 0).add(0.12)).mul(vec3(0.1, 0.075, 0.04)).mul(sky);
+  return U.sunCol.mul(sun).mul(albedo.mul(direct).add(passed).add(mix(albedo, vec3(1), 0.4).mul(sheen))).add(albedo.mul(U.ambCol.mul(sky).add(bounce)));
+};
+
+// ---- Sky lookup --------------------------------------------------------------------------------
+export const SKY_W = 64, SKY_H = 64;
+export const skyTex = new THREE.DataTexture(new Uint16Array(SKY_W * SKY_H * 4), SKY_W, SKY_H, THREE.RGBAFormat, THREE.HalfFloatType);
+skyTex.magFilter = skyTex.minFilter = THREE.LinearFilter;
+export const skyColour = dir => {
+  const flat = dir.xz.div(max(length(dir.xz), 0.0001)), az = acos(clamp(dot(flat, U.skySun), -1, 1)).div(Math.PI);
+  return texture(skyTex, vec2(az.mul((SKY_W - 1) / SKY_W).add(0.5 / SKY_W), sqrt(max(dir.y, 0)).mul((SKY_H - 1) / SKY_H).add(0.5 / SKY_H))).level(0).rgb;
+};
+export const withHaze = (c, ray, dist, y) => {
+  const d = normalize(ray), low = exp(max(y, 0).mul(-0.012)).mul(0.6).add(0.4);
+  return mix(skyColour(vec3(d.x, max(d.y, 0.012), d.z)), c, exp(dist.mul(U.haze).mul(low).negate()));
+};
+// Vector field view: hue is the lay direction, bands are the fall time.
+export const fieldColour = f => {
+  const hue = vec3(f.x, f.x.mul(-0.5).add(f.y.mul(0.866)), f.x.mul(-0.5).sub(f.y.mul(0.866))).mul(0.5).add(0.5);
+  const band = smoothstep(0.42, 0.5, fract(f.z.mul(16)).sub(0.5).abs()).mul(0.5).oneMinus();
+  return mix(vec3(0.03, 0.035, 0.05), hue.mul(hue).mul(band).mul(1.6), smoothstep(-0.04, 0.04, f.w));
+};

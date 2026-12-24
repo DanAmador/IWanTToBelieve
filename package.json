@@ -1,0 +1,6 @@
+{
+  "name": "i-want-to-believe",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/" }
+}

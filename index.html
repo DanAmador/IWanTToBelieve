@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>I want to believe</title>
+<meta name="claude:search" content="A real-time 3D crop circle you can fly over or walk through, in wheat, barley, rapeseed, maize or meadow. Watch the crop being laid down with a dial, move the sun from dawn to moonlight, and change the wind. An interactive graphics prototype, a crop circle viewer or procedural vegetation demo.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@400;500;600&family=Almendra:wght@700&display=swap">
+<style>
+:root{--ink:#fdf6e4;--gold:#f3cf7a;--dark:#15120b}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--dark);color:var(--ink);font:500 15px/1.35 Cabin,"Gill Sans",system-ui,sans-serif}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#view:active{cursor:grabbing}
+#loading{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:32px;background:var(--dark);font:700 28px Almendra,Cabin,serif;transition:opacity .8s}
+#loading.done{opacity:0;pointer-events:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:6px}
+.ui{transition:opacity .7s}
+.quiet .ui{opacity:0}
+.shade{position:fixed;left:0;right:0;pointer-events:none}
+#shade-top{top:0;height:130px;background:linear-gradient(#0f0c0659,#0f0c0600)}
+#shade-low{bottom:0;height:290px;background:linear-gradient(#0f0c0600,#0f0c0673 62%,#0f0c06a8)}
+h1{position:fixed;left:28px;top:18px;margin:0;font:700 34px/1 Almendra,Cabin,serif;pointer-events:none}
+nav{position:fixed;right:20px;top:14px;display:flex;gap:4px}
+nav button{min-height:44px;padding:0 13px;font-size:16px;position:relative;opacity:.86}
+nav button:hover,nav button[aria-pressed=true],nav button[aria-expanded=true]{opacity:1}
+nav button::after{content:"";position:absolute;left:13px;right:13px;bottom:7px;height:2px;background:var(--gold);transform:scaleX(0);transition:transform .25s}
+nav button[aria-pressed=true]::after,nav button[aria-expanded=true]::after{transform:scaleX(1)}
+nav i{width:1px;margin:13px 7px;background:#fdf6e459}
+#deck{position:fixed;left:28px;right:28px;bottom:20px;display:grid;grid-template-columns:216px minmax(0,1fr) 216px;align-items:end;gap:20px;pointer-events:none}
+#deck>*{pointer-events:auto}
+#dial{position:relative;width:160px;height:160px;touch-action:none;cursor:pointer}
+#plan{position:absolute;inset:17px;width:126px;height:126px;border-radius:50%}
+#dial svg{position:absolute;inset:0}
+#dial circle{fill:none;stroke-width:3}
+#track{stroke:#fdf6e440}
+#arc{stroke:var(--gold);transform:rotate(-90deg);transform-origin:80px 80px}
+#dial #knob{fill:var(--ink);stroke:none}
+#play{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;background:#15120bb8;display:grid;place-content:center;transition:background .2s}
+#play:hover{background:#15120bf0}
+#play::before{content:"";width:15px;height:18px;margin-left:4px;background:var(--gold);clip-path:polygon(0 0,100% 50%,0 100%)}
+#play[data-on=true]::before{margin-left:0;clip-path:polygon(0 0,34% 0,34% 100%,66% 100%,66% 0,100% 0,100% 100%,0 100%)}
+#crops{display:flex;justify-content:center;gap:6px}
+#crops button{width:98px;padding:0 0 4px;display:grid;justify-items:center;gap:3px;opacity:.82;transition:opacity .25s,transform .25s;transform-origin:50% 100%;font-size:16px}
+#crops button:hover{opacity:1}
+#crops button[aria-pressed=true]{opacity:1;transform:scale(1.14)}
+#crops canvas{width:72px;height:84px;-webkit-mask:linear-gradient(#000 78%,#0000);mask:linear-gradient(#000 78%,#0000)}
+#crops button[aria-pressed=true] span{color:var(--gold)}
+#light{display:grid;gap:2px;justify-items:center}
+#sun{width:216px;height:128px;touch-action:none;cursor:pointer;display:block;overflow:visible}
+#path{fill:none;stroke:#fdf6e473;stroke-width:1.5}
+#below{fill:none;stroke:#fdf6e473;stroke-width:1.5;stroke-dasharray:2 5}
+#horizon{stroke:#fdf6e4a6;stroke-width:1.5}
+#disc{fill:#ffd977;filter:drop-shadow(0 0 9px #ffb83c)}
+#disc[data-night=true]{fill:#dfe8f5;filter:drop-shadow(0 0 8px #9db8e6)}
+#time{fill:var(--ink);font:500 17px Cabin,sans-serif;text-anchor:middle}
+#breeze{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;width:100%}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:30px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:2px;background:#fdf6e466}
+input[type=range]::-moz-range-track{height:2px;background:#fdf6e466}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-7px;border-radius:50%;background:var(--ink)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:var(--ink)}
+#panel{position:fixed;right:20px;top:66px;width:300px;max-height:calc(100% - 290px);overflow:auto;scrollbar-width:thin;scrollbar-color:#fdf6e466 #0000;padding:16px 20px 20px;background:#15120be8;border-radius:4px}
+#panel header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#panel h2{margin:0;font-size:18px;font-weight:600}
+#shut{min-height:44px;padding:0 4px;color:var(--gold)}
+#colours{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 16px}
+#colours label{display:flex;align-items:center;gap:9px}
+input[type=color]{width:34px;height:34px;padding:0;border:0;border-radius:50%;overflow:hidden;background:none;cursor:pointer;flex:none}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:2px solid #fdf6e4;border-radius:50%}
+.act{display:flex;gap:18px}
+.act button{min-height:44px;color:var(--gold)}
+#stats{margin:8px 0 0;font-size:14px;font-weight:400;opacity:.85}
+#settings{width:100%;height:80px;font-size:16px}
+#stick{position:fixed;left:26px;bottom:330px;width:104px;height:104px;border-radius:50%;background:#15120b8c;display:none;place-content:center;touch-action:none}
+#stick i{width:42px;height:42px;border-radius:50%;background:var(--gold)}
+@media(pointer:coarse){[data-mode=walk] #stick{display:grid}}
+@media(max-width:1080px){#deck{grid-template-columns:160px minmax(0,1fr) 200px;gap:10px}#crops{gap:0}#crops button{width:20%;max-width:88px}#sun{width:200px;height:118px}}
+@media(max-width:760px){
+h1{left:16px;top:14px;font-size:28px}nav{left:6px;right:6px;top:48px;gap:0}nav button{padding:0 10px}nav button::after{left:10px;right:10px}nav i{margin:13px 4px}
+#deck{left:12px;right:12px;bottom:10px;grid-template-columns:128px minmax(0,1fr);gap:8px 14px}#crops{grid-column:1/-1;grid-row:1}#crops button{max-width:none;font-size:14px}#crops canvas{width:58px;height:68px}
+#dial{width:128px;height:128px}#dial svg{width:128px;height:128px}#plan{inset:14px;width:100px;height:100px}#light{justify-self:end}#sun{width:184px;height:109px}#shade-low{height:340px}
+#panel{left:12px;right:12px;width:auto;top:96px;max-height:44%}}
+@media(max-height:560px){
+h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{padding:0 8px;font-size:15px}nav button::after{left:8px;right:8px}nav i{margin:13px 3px}
+#deck{left:12px;right:12px;bottom:8px;grid-template-columns:84px minmax(0,1fr) 108px;gap:0 10px}#crops{grid-column:auto;grid-row:auto;flex-wrap:wrap;gap:0 12px}#crops canvas{display:none}#crops button{width:auto;max-width:none;min-height:32px;padding:0;font-size:15px;align-content:center}#crops button[aria-pressed=true]{transform:none}
+#dial,#dial svg{width:84px;height:84px}#plan{inset:9px;width:66px;height:66px}#play{width:36px;height:36px;margin:-18px}#light{padding-right:0}#sun{width:108px;height:64px}#time{font-size:22px}#breeze{display:none}
+#shade-low{height:130px}#shade-top{height:70px}#stick{bottom:108px;left:14px;width:84px;height:84px}#panel{top:46px;max-height:calc(100% - 56px)}}
+@media(max-height:560px) and (max-width:560px){h1{display:none}nav{left:4px;right:auto}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body data-mode="air">
+<canvas id="view" aria-label="A field with a crop circle in it, seen in 3D. Drag to look around, scroll to zoom, W A S D to move."></canvas>
+<div class="shade ui" id="shade-top"></div><div class="shade ui" id="shade-low"></div>
+<h1 class="ui">I want to believe</h1>
+<nav class="ui" aria-label="View"><button id="air" aria-pressed="true">Air</button><button id="walk" aria-pressed="false">Walk</button><i></i><button id="map" aria-pressed="false">Vector field</button><button id="tune" aria-expanded="false" aria-controls="panel">Tune</button></nav>
+<div id="stick" class="ui" aria-hidden="true"><i></i></div>
+<section id="panel" aria-label="Tune the look" hidden><header><h2>Tune this crop</h2><button id="shut">Close</button></header><div id="sliders"></div><div id="colours"></div><div class="act"><button id="copy">Copy my settings</button><button id="reset">Reset</button></div><textarea id="settings" aria-label="Settings to copy" readonly hidden></textarea><p id="stats"></p></section>
+<div id="deck" class="ui">
+<div id="dial" aria-label="How much of the formation has formed"><canvas id="plan" aria-hidden="true"></canvas><svg viewBox="0 0 160 160" aria-hidden="true"><circle id="track" cx="80" cy="80" r="72"/><circle id="arc" cx="80" cy="80" r="72"/><circle id="knob" cx="80" cy="8" r="7"/></svg><button id="play" aria-label="Watch it form"></button></div>
+<div id="crops" role="group" aria-label="Crop"></div>
+<div id="light"><svg id="sun" viewBox="0 0 216 128" aria-label="Time of day"><path id="path" d="M24 98A80 80 0 0 1 184 98"/><path id="below" d="M184 98A80 80 0 0 1 168.7 145" /><line id="horizon" x1="4" y1="98" x2="204" y2="98"/><text id="time" x="104" y="84"></text><circle id="disc" r="10"/></svg><label id="breeze" for="wind">Wind<input type="range" id="wind" min="0" max="1.2" step="0.01"></label></div>
+</div>
+<div id="loading" role="status">Growing the field</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js","three/webgpu":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js","three/tsl":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
+<script type="module" src="./engine/main.js"></script>
+</body>
+</html>
