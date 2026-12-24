@@ -1,18 +1,25 @@
-// What each crop looks like. A plant is a list of ribbons; the vertex shader in crop.js bends, places and lights them.
+// What each crop looks like. A plant is a list of ribbons; the vertex shader in crop.ts bends, places and lights them.
 // A ribbon has a part (stem, head, leaf, petal, awn) and points [s, halfWidth, q]:
 //   s is the place along the stem. If the ribbon leaves the stem, q runs along it, and `len` (as a share of plant height),
 //   `el` (degrees above horizontal), `droop` and `az` (degrees round the stem) say which way it goes.
-const line = (part, pts, o = {}) => ({ part, pts, len: 0, el: 0, droop: 0, az: 0, ...o });
-const off = (part, s, widths, o) => line(part, widths.map((w, i) => [s, w, i / (widths.length - 1)]), o);
-const spray = (n, f) => Array.from({ length: n }, (_, i) => f(i, i / Math.max(1, n - 1)));
-const wobble = i => Math.sin(i * 12.9898 + 4.1) * 43758.5453 % 1; // stable pseudo-random, -1..1
-const blossom = (s, at, size, o) => ({ ...line('petal', [[s, size, at], [s, size, at + size * 2 / o.len]], o), flower: true });
+import type { CropId, CropSpec, Detail, PartName, Ribbon, RibbonPoint } from './types';
 
-const cereal = (stem, leaves, head) => d => d === 2 ? head(2) : [
+/** Which way a ribbon goes once it leaves the stem. */
+type Way = Partial<Pick<Ribbon, 'len' | 'el' | 'droop' | 'az'>>;
+type Ribbons = (d: Detail) => Ribbon[];
+type DryLeaf = [s: number, az: number, len: number, halfWidth: number, droop: number];
+
+const line = (part: PartName, pts: RibbonPoint[], o: Way = {}): Ribbon => ({ part, pts, len: 0, el: 0, droop: 0, az: 0, ...o });
+const off = (part: PartName, s: number, widths: number[], o: Way) => line(part, widths.map((w, i) => [s, w, i / (widths.length - 1)]), o);
+const spray = <T>(n: number, f: (i: number, t: number) => T) => Array.from({ length: n }, (_, i) => f(i, i / Math.max(1, n - 1)));
+const wobble = (i: number) => Math.sin(i * 12.9898 + 4.1) * 43758.5453 % 1; // stable pseudo-random, -1..1
+const blossom = (s: number, at: number, size: number, o: Way & { len: number }): Ribbon => ({ ...line('petal', [[s, size, at], [s, size, at + size * 2 / o.len]], o), flower: true });
+
+const cereal = (stem: number, leaves: Ribbons, head: Ribbons): Ribbons => d => d === 2 ? head(2) : [
   line('stem', (d ? [0, 0.12, 0.5, 0.9] : [0, 0.06, 0.14, 0.4, 0.68, 0.9]).map(s => [s, stem * (1 - s * 0.35)])), ...leaves(d), ...head(d)];
-const dryLeaves = list => d => (d ? list.slice(1) : list).map(([s, az, len, w, droop]) => off('leaf', s, d ? [w * 0.6, w, 0.0004] : [w * 0.5, w, w * 0.9, w * 0.5, 0.0003], { len, az, el: 58, droop }));
+const dryLeaves = (list: DryLeaf[]): Ribbons => d => (d ? list.slice(1) : list).map(([s, az, len, w, droop]) => off('leaf', s, d ? [w * 0.6, w, 0.0004] : [w * 0.5, w, w * 0.9, w * 0.5, 0.0003], { len, az, el: 58, droop }));
 
-export const CROPS = {
+export const CROPS: Record<CropId, CropSpec> = {
   wheat: {
     name: 'Wheat', spacing: [0.06, 0.06], height: 0.92, vary: 0.26, jitter: 1, sway: 1, nod: 1, reach: 1, exposure: 1,
     stem: '#b9a26c', head: '#cbb076', leaf: '#ab9a6c', laid: '#cdb886', green: '#9a9a52', through: '#ffd79a', sigma: [1.0, 1.15, 1.45], patchy: 0.6, rowGap: 0.125, rowDepth: 0.12, rough: 1, shine: 0.6,
@@ -69,7 +76,7 @@ export const CROPS = {
     name: 'Meadow', spacing: [0.07, 0.07], height: 0.62, vary: 0.5, jitter: 1, sway: 1.7, nod: 1.3, reach: 1.15, exposure: 1.05, blooms: 0.09,
     stem: '#7f8c4a', head: '#a3986f', leaf: '#58743a', petal: '#ece6d2', laid: '#a5b25c', green: '#a3a04c', through: '#d8e588', sigma: [2.0, 1.5, 2.7], patchy: 1, rowGap: 1, rowDepth: 0, rough: 1.3, shine: 0.9, canopy: '#73853c',
     ribbons: d => {
-      const blades = spray([9, 5, 2][d], (i, t) => off('leaf', 0.004, d === 2 ? [0.0062, 0.0062, 0.0016] : d ? [0.0026, 0.0025, 0.0003] : [0.002, 0.0026, 0.0024, 0.0016, 0.0002], { len: 0.62 + wobble(i) * 0.24, el: 74 + wobble(i + 9) * 11, droop: 0.42 + wobble(i + 20) * 0.22, az: i * 137 }));
+      const blades = spray([9, 5, 2][d], i => off('leaf', 0.004, d === 2 ? [0.0062, 0.0062, 0.0016] : d ? [0.0026, 0.0025, 0.0003] : [0.002, 0.0026, 0.0024, 0.0016, 0.0002], { len: 0.62 + wobble(i) * 0.24, el: 74 + wobble(i + 9) * 11, droop: 0.42 + wobble(i + 20) * 0.22, az: i * 137 }));
       if (d === 2) return [...blades, line('head', [[0, 0.0012], [0.8, 0.0012], [0.92, 0.0036], [1, 0.0008]])];
       return [...blades, line('stem', [[0, 0.0012], [0.14, 0.0012], [0.5, 0.001], [0.86, 0.0008]]),
         line('head', [[0.8, 0.0008], [0.87, 0.0042], [0.95, 0.0034], [1, 0.0005]]),

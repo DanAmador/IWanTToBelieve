@@ -180,6 +180,8 @@ What round 3 settled:
 - Quality follows the GPU's own timing. WebGL2 has none, so there it follows missed frames and backs off longer after each drop.
 - Three.js 0.187 can leave a render target set after `compileAsync`; the frame loop resets it.
 
+**TypeScript and deployment (2026-12-24, at the owner's request).** The engine is strict TypeScript, bundled by Vite with Three.js included. `npm run dev` serves it and `npm run check` runs the type check, tests and build. Every push to `main` runs the same check in GitHub Actions and deploys to GitHub Pages. The tools are pinned to versions that run on Node 18, so no Node upgrade was needed; tests use Node's own runner.
+
 Original order, still valid from step 2:
 
 0. **Setup, needs the owner's OK:** Node upgrade; permission to push and to turn on Pages through GitHub Actions.

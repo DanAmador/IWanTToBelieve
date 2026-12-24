@@ -1,25 +1,26 @@
 // The ground, the canopy sheet, the surrounding countryside, trees and the sky dome.
-import * as THREE from 'three';
-import { Fn, positionWorld, positionLocal, normalLocal, attribute, varyingProperty, vec2, vec3, vec4, float, mix, smoothstep, normalize, dot, max, min, pow, distance, length, fract, floor, texture, exp, hash, uint, sin, cos, step, select, screenCoordinate, Discard, abs, clamp, sqrt } from 'three/tsl';
-import { U, FIELD_HALF, TURN, field, terrain, terrainAt, tramline, inField, toField, cpuToField, fallen, fbm, fbmMip, speck, patches, cropTop, gustAt, cloudShade, sunThrough, skySeen, lightPlant, withHaze, skyColour, fieldColour } from './shared.js';
+import * as THREE from 'three/webgpu';
+import { Fn, positionWorld, positionLocal, normalLocal, attribute, varyingProperty, vec2, vec3, vec4, float, mix, smoothstep, normalize, dot, max, min, pow, distance, length, fract, floor, exp, hash, uint, sin, cos, step, screenCoordinate, Discard, clamp } from 'three/tsl';
+import { U, FIELD_HALF, TURN, field, terrain, terrainAt, tramline, inField, toField, cpuToField, fallen, fbmMip, speck, patches, cropTop, gustAt, cloudShade, sunThrough, skySeen, lightPlant, withHaze, skyColour, fieldColour } from './shared';
+import type { V2 } from './types';
 
 // ---- The pattern of fields, hedges and woods, for the GPU and (to plant trees) the CPU --------------------------
 const CW = 330, CH = 250;
-const pcg = n => { const s = (Math.imul(n >>> 0, 747796405) + 2891336453) >>> 0, w = Math.imul(((s >>> ((s >>> 28) + 4)) ^ s) >>> 0, 277803737) >>> 0; return (((w >>> 22) ^ w) >>> 0) / 4294967296; };
-function plotAt(x, z) {
+const pcg = (n: number) => { const s = (Math.imul(n >>> 0, 747796405) + 2891336453) >>> 0, w = Math.imul(((s >>> ((s >>> 28) + 4)) ^ s) >>> 0, 277803737) >>> 0; return (((w >>> 22) ^ w) >>> 0) / 4294967296; };
+function plotAt(x: number, z: number) {
   const u = (x + 46 * Math.sin(z * 0.0061 + 1) + 17 * Math.sin(z * 0.019 + 2.3)) / CW + 0.5, v = (z + 42 * Math.sin(x * 0.0053 + 0.5) + 15 * Math.sin(x * 0.017)) / CH + 0.5, i = Math.floor(u), j = Math.floor(v);
   return { edge: Math.min((0.5 - Math.abs(u - i - 0.5)) * CW, (0.5 - Math.abs(v - j - 0.5)) * CH), wood: pcg((i + 512) * 1024 + j + 512) < 0.13 };
 }
-const plot = p => {
+const plot = (p: V2) => {
   const u = p.x.add(sin(p.y.mul(0.0061).add(1)).mul(46)).add(sin(p.y.mul(0.019).add(2.3)).mul(17)).div(CW).add(0.5), v = p.y.add(sin(p.x.mul(0.0053).add(0.5)).mul(42)).add(sin(p.x.mul(0.017)).mul(15)).div(CH).add(0.5);
   const id = floor(vec2(u, v)), g = fract(vec2(u, v)).sub(0.5).abs().oneMinus().sub(0.5).mul(vec2(CW, CH));
   return { edge: min(g.x, g.y), seed: uint(id.x.add(512)).mul(uint(1024)).add(uint(id.y.add(512))) };
 };
-const homeEdge = p => { const q = toField(p); return max(q.x.abs(), q.y.abs()).sub(FIELD_HALF); };
+const homeEdge = (p: V2) => { const q = toField(p); return max(q.x.abs(), q.y.abs()).sub(FIELD_HALF); };
 
 function polarGrid() {
   const rings = [0]; for (let r = 1.5; r < 6500; r = r < 330 ? r + 3 : r * 1.04) rings.push(r);
-  const seg = 224, pos = [], idx = [];
+  const seg = 224, pos: number[] = [], idx: number[] = [];
   rings.forEach((r, i) => { for (let s = 0; s < seg; s++) {
     const a = s / seg * Math.PI * 2; pos.push(Math.cos(a) * r, 0, Math.sin(a) * r);
     if (i) { const n = (s + 1) % seg, A = (i - 1) * seg; idx.push(A + s, A + n, A + seg + s, A + n, A + seg + n, A + seg + s); }
@@ -46,7 +47,7 @@ export function createGround() {
     // Neighbouring land: each plot has its own crop, rows running its own way, and ground that varies within it.
     const c = plot(p), r1 = hash(c.seed), r2 = hash(c.seed.add(uint(9176))).toVar(), broad = fbmMip(p, 420).toVar(), mid = fbmMip(p, 61);
     const wood = step(r1, 0.13), t = r1.sub(0.13).div(0.87);
-    const kinds = [[0.2, '#8d6d2c'], [0.34, '#a88f58'], [0.6, '#48602a'], [0.74, '#647634'], [0.84, '#5a4632'], [0.92, '#a8900f'], [1.01, '#39512a']];
+    const kinds: [number, string][] = [[0.2, '#8d6d2c'], [0.34, '#a88f58'], [0.6, '#48602a'], [0.74, '#647634'], [0.84, '#5a4632'], [0.92, '#a8900f'], [1.01, '#39512a']];
     const land = vec3(0.1).toVar(); kinds.reverse().forEach(([e, h]) => { const k = new THREE.Color(h); land.assign(mix(land, vec3(k.r, k.g, k.b), step(t, e))); });
     const a = r2.mul(3.14), along = p.x.mul(cos(a)).add(p.y.mul(sin(a)));
     const rows = smoothstep(250, 900, dist).oneMinus().mul(sin(along.mul(0.262)).mul(0.5).add(0.5).pow(24)).mul(0.35);
@@ -95,8 +96,8 @@ export function createCanopy() {
 }
 
 // ---- Trees and hedges ------------------------------------------------------------------------------------------
-function blob(detail, parts, seed) {
-  const pos = [], nor = [], v = new THREE.Vector3(), c = new THREE.Vector3(); let s = seed; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+function blob(detail: number, parts: number, seed: number) {
+  const pos: number[] = [], nor: number[] = [], v = new THREE.Vector3(), c = new THREE.Vector3(); let s = seed; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
   for (let k = 0; k < parts; k++) {
     const g = new THREE.IcosahedronGeometry(1, detail), a = g.attributes.position, size = parts === 1 ? 1 : 0.36 + r() * 0.24, turn = k * 2.4 + r();
     c.set(parts === 1 ? 0 : Math.cos(turn) * 0.62 * (1 - k / parts * 0.7), parts === 1 ? 0.55 : 0.5 + k / parts * 0.75, parts === 1 ? 0 : Math.sin(turn) * 0.62 * (1 - k / parts * 0.7));
@@ -129,11 +130,11 @@ function treeMaterial() {
   return m;
 }
 export function createTrees() {
-  let s = 20011; const r = () => (s = (s * 48271) % 2147483647) / 2147483647, sets = new Map();
+  let s = 20011; const r = () => (s = (s * 48271) % 2147483647) / 2147483647, sets = new Map<number, [place: number[], shape: number[]]>();
   // Bushes, distant trees and near trees get different models, each split into sectors so the ones out of view cost nothing.
-  const put = (x, z, w, h) => {
+  const put = (x: number, z: number, w: number, h: number) => {
     const d = Math.hypot(x, z), kind = w < 3.3 ? 0 : d < 430 ? 2 : 1, sector = Math.floor((Math.atan2(z, x) / Math.PI + 1) * 8) % 16, key = kind * 100 + sector * 2 + (d < 700 ? 0 : 1);
-    if (!sets.has(key)) sets.set(key, [[], []]); const g = sets.get(key); g[0].push(x, terrainAt(x, z), z, w); g[1].push(r() * 6.28, h, r(), r());
+    if (!sets.has(key)) sets.set(key, [[], []]); const g = sets.get(key)!; g[0].push(x, terrainAt(x, z), z, w); g[1].push(r() * 6.28, h, r(), r());
   };
   for (let k = 0; k < 230000; k++) {
     const d = 205 + 2700 * r() ** 1.35, a = r() * Math.PI * 2, x = Math.cos(a) * d, z = Math.sin(a) * d, [u, v] = cpuToField(x, z);
@@ -164,7 +165,7 @@ export function createSky() {
     const d = normalize(positionLocal).toVar(), L = U.sunDir, s = dot(d, L).toVar(), rise = max(d.y, 0.001), air = skyColour(d).toVar();
     // Fair-weather cumulus on a flat layer: density, then a second look towards the sun to see how much is in the way.
     const at = d.xz.div(rise.add(0.07)).mul(1000).add(U.time.mul(vec2(5, 2))).toVar(), warp = fbmMip(at, 2600).zw.sub(0.5).mul(900);
-    const thick = o => { const c = at.add(o); return fbmMip(c.add(warp.mul(0.35)), 5200).x.mul(0.62).add(fbmMip(c.add(warp), 1350).y.mul(0.3)).add(fbmMip(c, 360).z.mul(0.08)); };
+    const thick = (o: V2) => { const c = at.add(o); return fbmMip(c.add(warp.mul(0.35)), 5200).x.mul(0.62).add(fbmMip(c.add(warp), 1350).y.mul(0.3)).add(fbmMip(c, 360).z.mul(0.08)); };
     const cover = mix(float(0.66), float(0.43), U.clouds), dens = smoothstep(cover, cover.add(0.17), thick(vec2(0))).toVar();
     const ahead = smoothstep(cover, cover.add(0.24), thick(L.xz.mul(230))), through = exp(ahead.mul(-2.4)), rim = pow(max(s, 0), 9);
     const white = U.sunCol.mul(through.mul(0.3).add(rim.mul(through).mul(dens.oneMinus().mul(0.55).add(0.08))).add(0.012)).add(U.ambCol.mul(mix(float(1.15), float(0.85), dens)));

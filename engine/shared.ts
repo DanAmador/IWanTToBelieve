@@ -1,12 +1,14 @@
 // Uniforms, noise, terrain, wind and light: everything the crop, ground, canopy and trees have in common.
-import * as THREE from 'three';
-import { Fn, uniform, texture, vec2, vec3, vec4, float, uint, hash, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, acos, floor, step } from 'three/tsl';
+import * as THREE from 'three/webgpu';
+import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, acos } from 'three/tsl';
+import type { Detail, Float, Pair, Steps, V2, V3, V4 } from './types';
 
 export const FIELD_RES = 2048, FIELD_HALF = 200, TURN = 0.35;
-const col = c => uniform(new THREE.Color(c)), v3 = (...a) => uniform(new THREE.Vector3(...a));
+// Colours act as vec3 in shaders, but the types give 'color' nodes only half of the vec3 operators.
+const col = (c: string) => uniform(new THREE.Color(c)) as THREE.Node as THREE.UniformNode<'vec3', THREE.Color>, v3 = (...a: [x: number, y: number, z: number]) => uniform(new THREE.Vector3(...a));
 export const U = {
   progress: uniform(1), fieldSize: uniform(64), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
-  // The crop, set from crops.js
+  // The crop, set from crops.ts
   height: uniform(0.9), stem: col('#a88a4a'), head: col('#c08a3a'), leaf: col('#a08a4c'), petal: col('#f0c810'), laid: col('#cfae6c'),
   green: col('#8a9a3c'), canopy: col('#b4823a'), patchy: uniform(0.6), sigma: v3(1.1, 1.7, 2.9), through: col('#ffc060'), rowGap: uniform(0.125), rowDepth: uniform(0.1), rough: uniform(1),
   thickness: uniform(1), mess: uniform(0.5), shine: uniform(0.6), glow: uniform(1), occlusion: uniform(1),
@@ -23,7 +25,7 @@ function whiteNoise() {
   for (let i = 0; i < d.length; i++) { s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) | 0; d[i] = s >>> 24; }
   return finish(new THREE.DataTexture(d, n, n));
 }
-function finish(t) {
+function finish(t: THREE.DataTexture) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
 }
 // Four independent tiling gradient fractals. Smooth to the second derivative, so nothing built on them shows a grid.
@@ -50,13 +52,14 @@ function cloudNoise() {
   return finish(new THREE.DataTexture(out, n, n, THREE.RGBAFormat, THREE.HalfFloatType));
 }
 export const whiteTex = whiteNoise(), cloudTex = cloudNoise();
-export const fbm = (p, metres) => texture(cloudTex, p.div(metres)).level(0);   // safe in vertex shaders
-export const fbmMip = (p, metres) => texture(cloudTex, p.div(metres));          // fragments only: fades with distance, no shimmer
-export const speck = (p, metres) => texture(whiteTex, p.div(metres * 256));     // `metres` per grain
+// `level` takes plain numbers, though its types only list nodes: hence `0 as never`.
+export const fbm = (p: V2, metres: number): V4 => texture(cloudTex, p.div(metres)).level(0 as never);   // safe in vertex shaders
+export const fbmMip = (p: V2, metres: number): V4 => texture(cloudTex, p.div(metres));          // fragments only: fades with distance, no shimmer
+export const speck = (p: V2, metres: number): V4 => texture(whiteTex, p.div(metres * 256));     // `metres` per grain
 
 // ---- The formation -----------------------------------------------------------------------------
 // One texture per formation, all kept on the GPU, so changing formation only changes which one is read.
-export function* halfSteps(f32, res) {
+export function* halfSteps(f32: Float32Array, res: number): Steps<THREE.DataTexture> {
   const d = new Uint16Array(f32.length), half = THREE.DataUtils.toHalfFloat, one = half(1), far = half(-8);
   for (let i = 0; i < d.length; i += 4) {
     if (i % 262144 === 0) yield;
@@ -65,41 +68,41 @@ export function* halfSteps(f32, res) {
   const t = new THREE.DataTexture(d, res, res, THREE.RGBAFormat, THREE.HalfFloatType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
 const fieldNode = texture(new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType));
-export function setField(tex, size) { fieldNode.value = tex; U.fieldSize.value = size; }
-export const field = p => fieldNode.sample(p.div(U.fieldSize).add(0.5)).level(0);
-const reached = (f, late) => { const t = f.z.mul(0.93).add(0.012).add(late); return smoothstep(t, t.add(0.05), U.progress); };
+export function setField(tex: THREE.DataTexture, size: number) { fieldNode.value = tex; U.fieldSize.value = size; }
+export const field = (p: V2): V4 => fieldNode.sample(p.div(U.fieldSize).add(0.5)).level(0 as never);
+const reached = (f: V4, late: Float) => { const t = f.z.mul(0.93).add(0.012).add(late); return smoothstep(t, t.add(0.05), U.progress); };
 // How far down the crop is at this point now. Purely a function of progress, so scrubbing is exact.
-export const fallen = (f, edge, late) => reached(f, late).mul(smoothstep(-0.04, 0.04, f.w.add(edge)));
+export const fallen = (f: V4, edge: Float, late: Float): Float => reached(f, late).mul(smoothstep(-0.04, 0.04, f.w.add(edge)));
 
 // ---- Land --------------------------------------------------------------------------------------
 const CT = Math.cos(TURN), ST = Math.sin(TURN);
-export const toField = p => vec2(p.x.mul(CT).add(p.y.mul(ST)), p.y.mul(CT).sub(p.x.mul(ST)));
-export const toWorld = q => vec2(q.x.mul(CT).sub(q.y.mul(ST)), q.x.mul(ST).add(q.y.mul(CT)));
-export const cpuToField = (x, z) => [x * CT + z * ST, z * CT - x * ST], cpuToWorld = (u, v) => [u * CT - v * ST, u * ST + v * CT];
+export const toField = (p: V2): V2 => vec2(p.x.mul(CT).add(p.y.mul(ST)), p.y.mul(CT).sub(p.x.mul(ST)));
+export const toWorld = (q: V2): V2 => vec2(q.x.mul(CT).sub(q.y.mul(ST)), q.x.mul(ST).add(q.y.mul(CT)));
+export const cpuToField = (x: number, z: number): Pair => [x * CT + z * ST, z * CT - x * ST], cpuToWorld = (u: number, v: number): Pair => [u * CT - v * ST, u * ST + v * CT];
 
 // Written once for the CPU (cameras, culling, trees) and once for the GPU. Keep the two in step.
-export const terrainAt = (x, z) => {
+export const terrainAt = (x: number, z: number) => {
   const far = Math.min(1, Math.max(0, (Math.hypot(x, z) - 260) / 1500));
   return 1.9 * Math.sin(x * 0.017 + 1) * Math.cos(z * 0.014) + 0.6 * Math.sin(x * 0.036 + z * 0.027)
     + far * far * (3 - 2 * far) * (58 + 44 * Math.sin(x * 0.0024 + 2) * Math.cos(z * 0.0021 + 0.4) + 19 * Math.sin(x * 0.0061 - z * 0.0047) + 5 * Math.sin(x * 0.013 + z * 0.011));
 };
-export const terrain = p => {
+export const terrain = (p: V2): Float => {
   const far = clamp(length(p).sub(260).div(1500), 0, 1);
   return sin(p.x.mul(0.017).add(1)).mul(cos(p.y.mul(0.014))).mul(1.9).add(sin(p.x.mul(0.036).add(p.y.mul(0.027))).mul(0.6))
     .add(far.mul(far).mul(far.mul(-2).add(3)).mul(sin(p.x.mul(0.0024).add(2)).mul(cos(p.y.mul(0.0021).add(0.4))).mul(44).add(58)
       .add(sin(p.x.mul(0.0061).sub(p.y.mul(0.0047))).mul(19)).add(sin(p.x.mul(0.013).add(p.y.mul(0.011))).mul(5))));
 };
 // Tractor lines: pairs of wheel tracks every 24 m. 0 in a track, 1 in crop. Takes field coordinates.
-export const tramline = q => smoothstep(0.15, 0.26, fract(q.x.add(sin(q.y.mul(0.021)).mul(0.5)).add(7).div(24)).sub(0.5).mul(24).abs().sub(0.95).abs());
-export const inField = q => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs(), q.y.abs())).oneMinus();
+export const tramline = (q: V2): Float => smoothstep(0.15, 0.26, fract(q.x.add(sin(q.y.mul(0.021)).mul(0.5)).add(7).div(24)).sub(0.5).mul(24).abs().sub(0.95).abs());
+export const inField = (q: V2): Float => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs(), q.y.abs())).oneMinus();
 
 // Slow variation across the field: x is soil (height and ripeness), y is finer clumping, z and w are spare.
-export const patches = p => fbm(p, 104);
-export const cropTop = pt => pt.x.sub(0.5).mul(0.42).add(pt.y.sub(0.5).mul(0.3)).add(1);
-const canopyAt = (p, top) => { const f = field(p), q = toField(p); return fallen(f, float(0), float(0)).mul(0.9).oneMinus().mul(tramline(q)).mul(inField(q)).mul(top).mul(U.height); };
+export const patches = (p: V2) => fbm(p, 104);
+export const cropTop = (pt: V4): Float => pt.x.sub(0.5).mul(0.42).add(pt.y.sub(0.5).mul(0.3)).add(1);
+const canopyAt = (p: V2, top: Float) => { const f = field(p), q = toField(p); return fallen(f, float(0), float(0)).mul(0.9).oneMinus().mul(tramline(q)).mul(inField(q)).mul(top).mul(U.height); };
 
 // Gusts: long warped fronts moving downwind with smaller eddies riding on them. Returns 0..about 1.
-export const gustAt = (p, eddies = true) => {
+export const gustAt = (p: V2, eddies = true): Float => {
   const w = U.windDir, a = dot(p, w), b = p.y.mul(w.x).sub(p.x.mul(w.y)), t = U.time;
   const warp = fbm(p.sub(w.mul(t.mul(1.2))), 210).zw.sub(0.5);
   const front = fbm(vec2(a.sub(t.mul(5.5)), b.mul(0.55)).add(warp.mul(58)), 190).x;
@@ -109,13 +112,13 @@ export const gustAt = (p, eddies = true) => {
 };
 
 // ---- Light -------------------------------------------------------------------------------------
-export const cloudShade = p => smoothstep(0.5, 0.66, fbm(p.add(vec2(U.time.mul(5), U.time.mul(2))), 1500).z).mul(U.clouds).mul(0.62).oneMinus();
+export const cloudShade = (p: V2): Float => smoothstep(0.5, 0.66, fbm(p.add(vec2(U.time.mul(5), U.time.mul(2))), 1500).z).mul(U.clouds).mul(0.62).oneMinus();
 
 // Sunlight after passing through the crop between here and the sun. Each colour fades at its own rate, which is what
 // turns light gold (or green) inside the stand: the cheap form of light scattering through leaves.
 // `top` is the crop's relative height here, and `detail` 0..2 is how many looks are worth taking.
-const LOOKS = [[[0.03, 0.07], [0.12, 0.12], [0.28, 0.2], [0.52, 0.27], [0.83, 0.34]], [[0.07, 0.17], [0.3, 0.33], [0.72, 0.5]], [[0.16, 0.38], [0.62, 0.62]]];
-export const sunThrough = (p, y, top, detail = 0) => {
+const LOOKS: Record<Detail, Pair[]> = [[[0.03, 0.07], [0.12, 0.12], [0.28, 0.2], [0.52, 0.27], [0.83, 0.34]], [[0.07, 0.17], [0.3, 0.33], [0.72, 0.5]], [[0.16, 0.38], [0.62, 0.62]]];
+export const sunThrough = (p: V2, y: Float, top: Float, detail: Detail = 0): V3 => {
   const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat), dir = U.sunDir.xz.div(flat);
   const reach = clamp(U.height.mul(1.25).sub(y).div(rise), 0.02, 12).toVar(), depth = float(0).toVar();
   for (const [s, w] of LOOKS[detail]) {
@@ -127,7 +130,7 @@ export const sunThrough = (p, y, top, detail = 0) => {
 
 // How much sky a point sees. Standing crop darkens with depth, but light leaks in sideways from any cut edge, and
 // laid crop darkens at the foot of the wall. The field map stores distance to every edge, so this needs no screen pass.
-export const skySeen = (f, y, ease, pile) => {
+export const skySeen = (f: V4, y: Float, ease: Float, pile: Float): Float => {
   const depth = max(U.height.sub(y), 0).div(U.height), inside = exp(depth.mul(depth.mul(0.8).add(1.5)).negate());
   const leak = exp(min(f.w, 0).mul(1.5)).mul(reached(f, float(0))).mul(0.5);
   const floorLight = pile.mul(0.7).add(0.3).mul(mix(float(0.42), float(1), smoothstep(-0.1, 1.5, f.w.div(U.height))));
@@ -135,7 +138,8 @@ export const skySeen = (f, y, ease, pile) => {
 };
 
 // One lighting model for every plant part. T runs along the fibre, n faces the viewer, leafy 0 = round stem, 1 = flat blade.
-export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1) }) => {
+export interface PlantLight { albedo: V3; T: V3; n: V3; V: V3; sun: V3; sky: Float; leafy: Float; gloss?: Float }
+export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1) }: PlantLight): V3 => {
   const L = U.sunDir, TL = dot(T, L), TV = dot(T, V), across = sqrt(max(TL.mul(TL).oneMinus(), 0));
   const same = dot(normalize(L.sub(T.mul(TL)).add(1e-4)), normalize(V.sub(T.mul(TV)).add(1e-4))).mul(0.5).add(0.5);
   const nl = dot(n, L), towards = max(dot(V, L).negate(), 0), forward = towards.mul(towards).mul(towards);
@@ -152,16 +156,16 @@ export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1) 
 export const SKY_W = 64, SKY_H = 64;
 export const skyTex = new THREE.DataTexture(new Uint16Array(SKY_W * SKY_H * 4), SKY_W, SKY_H, THREE.RGBAFormat, THREE.HalfFloatType);
 skyTex.magFilter = skyTex.minFilter = THREE.LinearFilter;
-export const skyColour = dir => {
+export const skyColour = (dir: V3): V3 => {
   const flat = dir.xz.div(max(length(dir.xz), 0.0001)), az = acos(clamp(dot(flat, U.skySun), -1, 1)).div(Math.PI);
-  return texture(skyTex, vec2(az.mul((SKY_W - 1) / SKY_W).add(0.5 / SKY_W), sqrt(max(dir.y, 0)).mul((SKY_H - 1) / SKY_H).add(0.5 / SKY_H))).level(0).rgb;
+  return texture(skyTex, vec2(az.mul((SKY_W - 1) / SKY_W).add(0.5 / SKY_W), sqrt(max(dir.y, 0)).mul((SKY_H - 1) / SKY_H).add(0.5 / SKY_H))).level(0 as never).rgb;
 };
-export const withHaze = (c, ray, dist, y) => {
+export const withHaze = (c: V3, ray: V3, dist: Float, y: Float): V3 => {
   const d = normalize(ray), low = exp(max(y, 0).mul(-0.012)).mul(0.6).add(0.4);
   return mix(skyColour(vec3(d.x, max(d.y, 0.012), d.z)), c, exp(dist.mul(U.haze).mul(low).negate()));
 };
 // Vector field view: hue is the lay direction, bands are the fall time.
-export const fieldColour = f => {
+export const fieldColour = (f: V4): V3 => {
   const hue = vec3(f.x, f.x.mul(-0.5).add(f.y.mul(0.866)), f.x.mul(-0.5).sub(f.y.mul(0.866))).mul(0.5).add(0.5);
   const band = smoothstep(0.42, 0.5, fract(f.z.mul(16)).sub(0.5).abs()).mul(0.5).oneMinus();
   return mix(vec3(0.03, 0.035, 0.05), hue.mul(hue).mul(band).mul(1.6), smoothstep(-0.04, 0.04, f.w));

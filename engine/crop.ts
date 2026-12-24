@@ -1,39 +1,40 @@
-// Draws any crop from crops.js. No simulation state: every plant is worked out from its grid index and the field map.
+// Draws any crop from crops.ts. No simulation state: every plant is worked out from its grid index and the field map.
 // The field is a quadtree of tiles. Each level doubles plant spacing, and the plants dropped between levels shrink
 // away before the switch, so detail changes are continuous. The CPU picks visible tiles; the GPU does the rest.
-import * as THREE from 'three';
-import { Fn, attribute, varyingProperty, uint, float, vec2, vec3, vec4, hash, mix, smoothstep, step, exp2, distance, length, normalize, cross, dot, sin, cos, max, min, pow, mod, radians, select, sign, abs, atan, Discard } from 'three/tsl';
-import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour } from './shared.js';
+import * as THREE from 'three/webgpu';
+import { Fn, attribute, varyingProperty, uint, float, vec2, vec3, vec4, hash, mix, smoothstep, step, exp2, distance, length, normalize, cross, dot, sin, cos, max, min, mod, radians, select, sign, abs, atan, Discard } from 'three/tsl';
+import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour } from './shared';
+import type { CropId, CropSpec, Detail } from './types';
 
 // Past FAR ranges the canopy sheet is all anyone can see, so plants shrink away and stop being drawn.
 const FAR = 6.5, N = 32, LEVELS = 7, OFFSET = 8192, CAP = 4096, PART = { stem: 0, head: 1, leaf: 2, petal: 3, awn: 4 };
 
-function tileGeometry(crop, detail) {
-  const cell = [], vtx = [], org = [], index = [], ribbons = crop.ribbons(detail);
+function tileGeometry(crop: CropSpec, detail: Detail) {
+  const cell: number[] = [], vtx: number[] = [], org: number[] = [], index: number[] = [], ribbons = crop.ribbons(detail);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) for (const r of ribbons) r.pts.forEach(([s, w, q = 0], n) => {
     for (const side of [-1, 1]) { cell.push(i, j, PART[r.part] + (r.flower ? 0.1 + 0.3 * n : 0)); vtx.push(s, side, w, q); org.push(r.len, r.el * Math.PI / 180, r.droop, r.az * Math.PI / 180); }
     if (n) { const b = cell.length / 3 - 4; index.push(b, b + 1, b + 2, b + 2, b + 1, b + 3); }
   });
-  const g = new THREE.InstancedBufferGeometry(), f32 = (a, n) => new THREE.Float32BufferAttribute(a, n);
+  const g = new THREE.InstancedBufferGeometry(), f32 = (a: number[] | Float32Array, n: number) => new THREE.Float32BufferAttribute(a, n);
   g.setAttribute('position', f32(new Float32Array(cell.length), 3)); g.setAttribute('cell', f32(cell, 3)); g.setAttribute('vtx', f32(vtx, 4)); g.setAttribute('org', f32(org, 4));
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(index), 1));
   const tiles = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4); tiles.setUsage(THREE.DynamicDrawUsage);
   g.setAttribute('tile', tiles); g.instanceCount = 0; return g;
 }
 
-function cropMaterial(crop, detail) {
+function cropMaterial(crop: CropSpec, detail: Detail) {
   const vCol = varyingProperty('vec3', 'vCol'), vAux = varyingProperty('vec4', 'vAux'), up = vec3(0, 1, 0);
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   m.positionNode = Fn(() => {
     const tile = attribute('tile', 'vec4'), cell = attribute('cell', 'vec3'), vtx = attribute('vtx', 'vec4'), org = attribute('org', 'vec4');
     const s = vtx.x, side = vtx.y, q = vtx.w, part = cell.z;
-    const is = n => step(n - 0.5, part).mul(step(part, n + 0.5));
+    const is = (n: number) => step(n - 0.5, part).mul(step(part, n + 0.5));
     const head = is(1).toVar(), leaf = is(2).toVar(), petal = is(3).toVar(), awn = is(4).toVar(), organ = step(0.0001, org.x);
 
     // Which plant this is. Its index is shared by every level, so its randomness is too.
     const gi = tile.xy.add(cell.xy.mul(exp2(tile.z))).toVar();
     const ux = uint(gi.x.add(OFFSET)).toVar(), uz = uint(gi.y.add(OFFSET)).toVar(), seed = ux.mul(uint(16384)).add(uz).toVar();
-    const rnd = k => hash(seed.add(uint(k * 268435456 >>> 0)));
+    const rnd = (k: number) => hash(seed.add(uint(k * 268435456 >>> 0)));
     const h1 = rnd(1).toVar(), h2 = rnd(2).toVar(), h3 = rnd(3).toVar(), h4 = rnd(4).toVar(), h5 = rnd(5).toVar(), h6 = rnd(6).toVar();
     // Scatter each plant by the coarsest grid it survives to, so no level shows a lattice. Row crops stay in their rows.
     const bits = ux.bitOr(uz).toVar(), low = min(float(bits.bitAnd(bits.bitNot().add(uint(1)))), 64);
@@ -124,20 +125,24 @@ function cropMaterial(crop, detail) {
   return m;
 }
 
+type CropMesh = THREE.Mesh<ReturnType<typeof tileGeometry>, THREE.MeshBasicNodeMaterial>;
+
 export class Crop extends THREE.Group {
+  cache: Partial<Record<CropId, CropMesh[]>>; frustum: THREE.Frustum; ball: THREE.Sphere; mat: THREE.Matrix4;
+  stats: { plants: number; triangles: number }; near: number; crop!: CropSpec; meshes!: CropMesh[];
   constructor() { super(); this.cache = {}; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(); this.mat = new THREE.Matrix4(); this.stats = { plants: 0, triangles: 0 }; this.near = 1; }
   // Build a crop's meshes without showing them, so their shaders can be compiled ahead of time.
-  prepare(id, crop) {
-    return this.cache[id] ??= [0, 1, 2].map(d => { const mesh = new THREE.Mesh(tileGeometry(crop, d), cropMaterial(crop, d)); mesh.frustumCulled = false; return mesh; });
+  prepare(id: CropId, crop: CropSpec): CropMesh[] {
+    return this.cache[id] ??= ([0, 1, 2] as const).map(d => { const mesh = new THREE.Mesh(tileGeometry(crop, d), cropMaterial(crop, d)); mesh.frustumCulled = false; return mesh; });
   }
-  use(id, crop) {
+  use(id: CropId, crop: CropSpec) {
     this.clear(); this.crop = crop; this.meshes = this.prepare(id, crop);
     this.add(...this.meshes);
   }
-  update(camera, system) {
+  update(camera: THREE.Camera, system: THREE.CoordinateSystem) {
     this.mat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.mat, system);
     const counts = [0, 0, 0], range = U.range.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, reach = this.crop.reach * this.near;
-    const visit = (ix, iz, level) => {
+    const visit = (ix: number, iz: number, level: number): void => {
       const step = 2 ** level, w = N * step * sx, d = N * step * sz, x = ix * sx, z = iz * sz;
       if (x > FIELD_HALF || z > FIELD_HALF || x + w < -FIELD_HALF || z + d < -FIELD_HALF) return;
       const [cx, cz] = cpuToWorld(x + w / 2, z + d / 2), y = terrainAt(cx, cz), slack = Math.max(w, d) * 0.035;
@@ -154,7 +159,7 @@ export class Crop extends THREE.Group {
     this.stats.plants = this.stats.triangles = 0;
     this.meshes.forEach((m, i) => {
       m.geometry.instanceCount = counts[i]; m.visible = counts[i] > 0; m.geometry.attributes.tile.needsUpdate = true;
-      this.stats.plants += counts[i] * N * N; this.stats.triangles += counts[i] * m.geometry.index.count / 3;
+      this.stats.plants += counts[i] * N * N; this.stats.triangles += counts[i] * m.geometry.index!.count / 3;
     });
   }
 }

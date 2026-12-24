@@ -2,5 +2,25 @@
   "name": "i-want-to-believe",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test test/" }
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "test": "esbuild test/field.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/field.test.mjs --log-level=warning && node --test node_modules/.cache/field.test.mjs",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "18.19.130",
+    "@types/three": "0.187.0",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3",
+    "vite": "6.4.6"
+  }
 }

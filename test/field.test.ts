@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bakeField, sampleField, galaxy, FORMATIONS } from '../engine/field.js';
-const o = { size: 64, res: 512 }, near = (a, b, e = 0.03) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
-const swirl = { type: 'swirl', turn: 1, out: 0 }, fixed = angle => ({ type: 'fixed', angle });
+import { bakeField, sampleField, galaxy, FORMATIONS } from '../engine/field';
+import type { Lay } from '../engine/types';
+const o = { size: 64, res: 512 }, near = (a: number, b: number, e = 0.03) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
+const swirl: Lay = { type: 'swirl', turn: 1, out: 0 }, fixed = (angle: number): Lay => ({ type: 'fixed', angle });
 
 test('circle: distance, swirl direction, falls centre outward', () => {
   const d = bakeField([{ shape: 'circle', radius: 10, seconds: 1, lay: swirl }], o);
@@ -33,5 +34,5 @@ test('every formation stays within 0..1 time, has unit directions and leaves the
 test('galaxy: 409 circles, 244 m across, none touching', () => {
   const c = galaxy(); assert.equal(c.length, 409);
   near(2 * Math.max(...c.map(p => Math.hypot(...(p.at ?? [0, 0])) + p.radius)), 244, 4);
-  c.forEach((a, i) => c.slice(i + 1).forEach(b => { const [x, z] = a.at ?? [0, 0]; assert.ok(Math.hypot(x - b.at[0], z - b.at[1]) - a.radius - b.radius > 0.25, `circles ${i} and ${c.indexOf(b)}`); }));
+  c.forEach((a, i) => c.slice(i + 1).forEach(b => { const [x, z] = a.at ?? [0, 0]; assert.ok(Math.hypot(x - b.at![0], z - b.at![1]) - a.radius - b.radius > 0.25, `circles ${i} and ${c.indexOf(b)}`); }));
 });
