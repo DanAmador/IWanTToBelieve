@@ -1,4 +1,5 @@
 import { early, link, asked, FIRST, type Drawn } from './early';
+import { countEvent } from './count';
 import * as THREE from 'three/webgpu';
 import { pass, vec3, uv, smoothstep, mix, dot, vec4, renderOutput, screenCoordinate, hash, uint } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -122,7 +123,7 @@ async function start(saved: Saved = {}) {
       state.nextShape = id; const before = picks; await prepare(id); if (state.nextShape !== id) return; if (state.shape === id) return address();
       show(id); const found = FORMATIONS[id].facts?.crop; if (found && picks === before) wear(found);
     },
-    mode(m) { state.mode = m; cams.setMode(m); },
+    mode(m) { if (m === 'walk') countEvent('believe-walk'); state.mode = m; cams.setMode(m); },
     tune(k, v) { (tuned[state.crop] ??= {})[k] = v; dress(); }, reset() { delete tuned[state.crop]; dress(); },
     copy: () => 'Field settings: ' + JSON.stringify({ crop: state.crop, sun: +state.sun.toFixed(3), wind: state.wind, changes: tuned }),
   };

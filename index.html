@@ -41,6 +41,8 @@ nav button:hover,nav button[aria-pressed=true],nav button[aria-expanded=true]{op
 nav button::after{content:"";position:absolute;left:13px;right:13px;bottom:7px;height:2px;background:var(--gold);transform:scaleX(0);transition:transform .25s}
 nav button[aria-pressed=true]::after,nav button[aria-expanded=true]::after{transform:scaleX(1)}
 nav i{width:1px;margin:13px 7px;background:#fdf6e459}
+#by{position:fixed;right:33px;top:60px;margin:0;display:flex;gap:16px;font-size:14px;line-height:24px;text-shadow:0 1px 6px #0f0c06b3}
+#by a{color:inherit;opacity:.86;text-underline-offset:3px}#by a:hover{opacity:1}
 #deck{position:fixed;left:28px;right:28px;bottom:20px;display:grid;grid-template-columns:216px minmax(0,1fr) 216px;align-items:end;gap:20px;pointer-events:none}
 #deck>*{pointer-events:auto}
 #about{position:fixed;left:28px;top:60px;max-width:min(420px,calc(100% - 56px));z-index:1}
@@ -112,10 +114,12 @@ input[type=color]::-webkit-color-swatch{border:2px solid #fdf6e4;border-radius:5
 h1{left:16px;top:14px;font-size:28px}nav{left:6px;right:6px;top:48px;gap:0}nav button{padding:0 10px}nav button::after{left:10px;right:10px}nav i{margin:13px 4px}
 #deck{left:12px;right:12px;bottom:10px;grid-template-columns:128px minmax(0,1fr);gap:8px 14px}#crops{grid-column:1/-1;grid-row:1}#crops button{max-width:none;font-size:14px}#crops canvas{width:58px;height:68px}
 #dial{width:128px;height:128px}#dial svg{width:128px;height:128px}#plan{inset:14px;width:100px;height:100px}#light{justify-self:end}#sun{width:184px;height:109px}#shade-low{height:340px}
+#by{right:16px;top:2px;display:grid;gap:0;text-align:right}
 #panel{left:12px;right:12px;width:auto;top:96px;max-height:44%}
 #about{left:16px;top:88px}#stick{left:auto;right:16px}#list{left:12px;right:12px;width:auto;top:166px;max-height:calc(100% - 180px)}}
 @media(max-height:560px){
 h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{padding:0 8px;font-size:15px}nav button::after{left:8px;right:8px}nav i{margin:13px 3px}
+#by{right:14px;top:42px;display:flex;gap:16px}
 #deck{left:12px;right:12px;bottom:8px;grid-template-columns:84px minmax(0,1fr) 108px;gap:0 10px}#crops{grid-column:auto;grid-row:auto;flex-wrap:wrap;gap:0 12px}#crops canvas{display:none}#crops button{width:auto;max-width:none;min-height:32px;padding:0;font-size:15px;align-content:center}#crops button[aria-pressed=true]{transform:none}
 #dial,#dial svg{width:84px;height:84px}#plan{inset:9px;width:66px;height:66px}#play{width:36px;height:36px;margin:-18px}#light{padding-right:0}#sun{width:108px;height:64px}#time{font-size:22px}#breeze{display:none}
 #shade-low{height:130px}#shade-top{height:70px}#stick{bottom:108px;left:14px;width:84px;height:84px}#panel{top:46px;max-height:calc(100% - 56px)}
@@ -131,6 +135,7 @@ h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{pa
 <div id="about" class="ui"><button id="pick" aria-expanded="false" aria-controls="list"><span id="name"></span></button><p id="facts"></p><button id="recorded" hidden></button></div>
 <section id="list" aria-label="Formations" hidden><header><h2>Formations</h2><button id="done">Close</button></header><div id="shapes" role="group" aria-label="Formation"></div><h2 id="where"></h2><p id="note"></p><p id="made">Rebuilt by eye from photographs. The layout follows the real one. The way the crop lies and the order it falls in are our best guess.</p><p id="sources"></p></section>
 <nav class="ui" aria-label="View"><button id="air" aria-pressed="true">Air</button><button id="walk" aria-pressed="false">Walk</button><i></i><button id="map" aria-pressed="false">Vector field</button><button id="tune" aria-expanded="false" aria-controls="panel">Tune</button></nav>
+<p id="by" class="ui"><a href="https://drevolan.com/">By Dan Amador</a><a href="https://drevolan.com/privacy.html">Privacy</a></p>
 <div id="stick" class="ui" aria-hidden="true"><i></i></div>
 <section id="panel" aria-label="Tune the look" hidden><header><h2>Tune this crop</h2><button id="shut">Close</button></header><div id="sliders"></div><div id="colours"></div><div class="act"><button id="copy">Copy my settings</button><button id="reset">Reset</button></div><textarea id="settings" aria-label="Settings to copy" readonly hidden></textarea><p id="stats"></p></section>
 <div id="deck" class="ui">
