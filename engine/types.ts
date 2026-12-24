@@ -62,7 +62,7 @@ export type Detail = 0 | 1 | 2;
 export type CropId = 'wheat' | 'barley' | 'rapeseed' | 'maize' | 'meadow';
 export interface CropSpec {
   name: string; spacing: Pair; height: number; vary: number; jitter: number; sway: number; nod: number; reach: number; exposure: number;
-  stem: string; head: string; leaf: string; laid: string; green: string; through: string; petal?: string; canopy?: string;
+  stem: string; head: string; leaf: string; laid: string; green: string; through: string; petal?: string; canopy?: string; cover?: number;
   sigma: [number, number, number]; patchy: number; rowGap: number; rowDepth: number; rough: number; shine: number; blooms?: number;
   ribbons: (detail: Detail) => Ribbon[];
 }

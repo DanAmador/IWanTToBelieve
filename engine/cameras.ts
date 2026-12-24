@@ -1,6 +1,6 @@
 // Air: orbit a point on the field. Walk: eye height in the crop. Moving between them glides.
 import * as THREE from 'three/webgpu';
-import { terrainAt, FIELD_HALF } from './shared';
+import { terrainAt, FIELD_HALF, cpuToField, cpuToWorld } from './shared';
 import type { AirView, Mode, Pair, WalkView } from './types';
 const clamp = THREE.MathUtils.clamp;
 
@@ -57,8 +57,8 @@ export class Cameras {
       if (fwd || side) this.pan(-side * dt * 520, fwd * dt * 520);
     } else {
       const v = (this.keys.has('ShiftLeft') ? 5 : 1.9) * dt, n = Math.max(1, Math.hypot(fwd, side)), s = Math.sin(this.walk.yaw), c = Math.cos(this.walk.yaw);
-      this.walk.x = clamp(this.walk.x + (-s * fwd + c * side) / n * v, -FIELD_HALF + 2, FIELD_HALF - 2);
-      this.walk.z = clamp(this.walk.z + (-c * fwd - s * side) / n * v, -FIELD_HALF + 2, FIELD_HALF - 2);
+      const [u, w] = cpuToField(this.walk.x + (-s * fwd + c * side) / n * v, this.walk.z + (-c * fwd - s * side) / n * v), edge = FIELD_HALF - 2;
+      [this.walk.x, this.walk.z] = cpuToWorld(clamp(u, -edge, edge), clamp(w, -edge, edge));
       if (fwd || side) this.bob += v * 4.2;
     }
     for (const p in this.air) this.airNow[p as keyof AirView] += (this.air[p as keyof AirView] - this.airNow[p as keyof AirView]) * k;

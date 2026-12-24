@@ -41,7 +41,7 @@ export const CROPS: Record<CropId, CropSpec> = {
   },
   rapeseed: {
     name: 'Rapeseed', spacing: [0.115, 0.115], height: 1.3, vary: 0.22, jitter: 1, sway: 0.6, nod: 0, reach: 1.5, exposure: 0.74,
-    stem: '#6f8a3a', head: '#8aa040', leaf: '#4f7338', petal: '#e6c20a', laid: '#a3ab62', green: '#a8b53a', through: '#dfe68a', sigma: [2.0, 1.6, 2.8], patchy: 0.45, rowGap: 0.25, rowDepth: 0.05, rough: 1.5, shine: 0.35, canopy: '#ffd914',
+    stem: '#6f8a3a', head: '#8aa040', leaf: '#4f7338', petal: '#e6c20a', laid: '#8f9a44', green: '#c4b424', through: '#dfe68a', sigma: [2.0, 1.6, 2.8], patchy: 0.45, rowGap: 0.25, rowDepth: 0.05, rough: 1.5, shine: 0.35, canopy: '#ffd914', cover: 0.95,
     ribbons: d => {
       const arms = [[0.5, 20, 0.46], [0.57, 160, 0.4], [0.63, 275, 0.35], [0.7, 85, 0.28], [0.77, 215, 0.2]];
       if (d === 2) return [line('stem', [[0, 0.004], [0.7, 0.005]]), ...spray(4, (i, t) => line('petal', [[0.55, 0.018, 0.55], [0.55, 0.024, 0.8], [0.55, 0.012, 1]], { len: 0.46 - t * 0.12, el: 62, az: i * 137 })), line('petal', [[0.84, 0.014], [0.93, 0.024], [1, 0.012]])];
@@ -59,7 +59,7 @@ export const CROPS: Record<CropId, CropSpec> = {
   },
   maize: {
     name: 'Maize', spacing: [0.75, 0.17], height: 2.3, vary: 0.16, jitter: 0.09, sway: 0.35, nod: 0, reach: 2.6, exposure: 1.08,
-    stem: '#7b8648', head: '#a48d58', leaf: '#4d6b30', petal: '#d8c06a', laid: '#9a9c55', green: '#7f8542', through: '#d3e27c', sigma: [1.5, 1.1, 2.2], patchy: 0.5, rowGap: 0.75, rowDepth: 0.75, rough: 1.6, shine: 0.85, canopy: '#5d8034',
+    stem: '#7b8648', head: '#a48d58', leaf: '#4d6b30', petal: '#d8c06a', laid: '#9a9c55', green: '#7f8542', through: '#d3e27c', sigma: [1.5, 1.1, 2.2], patchy: 0.5, rowGap: 0.75, rowDepth: 0.75, rough: 1.6, shine: 0.85, canopy: '#667f37',
     ribbons: d => {
       const n = [11, 8, 5][d], out = [line('stem', (d === 2 ? [0, 0.88] : d ? [0, 0.12, 0.9] : [0, 0.06, 0.14, 0.4, 0.7, 0.9]).map(s => [s, 0.0125 * (1 - s * 0.6)]))];
       spray(n, (i, t) => {
@@ -74,7 +74,7 @@ export const CROPS: Record<CropId, CropSpec> = {
   },
   meadow: {
     name: 'Meadow', spacing: [0.07, 0.07], height: 0.62, vary: 0.5, jitter: 1, sway: 1.7, nod: 1.3, reach: 1.15, exposure: 1.05, blooms: 0.09,
-    stem: '#7f8c4a', head: '#a3986f', leaf: '#58743a', petal: '#ece6d2', laid: '#a5b25c', green: '#a3a04c', through: '#d8e588', sigma: [2.0, 1.5, 2.7], patchy: 1, rowGap: 1, rowDepth: 0, rough: 1.3, shine: 0.9, canopy: '#73853c',
+    stem: '#7f8c4a', head: '#a3986f', leaf: '#58743a', petal: '#ece6d2', laid: '#a5b25c', green: '#a3a04c', through: '#d8e588', sigma: [2.0, 1.5, 2.7], patchy: 1, rowGap: 1, rowDepth: 0, rough: 1.3, shine: 0.9, canopy: '#7b8640',
     ribbons: d => {
       const blades = spray([9, 5, 2][d], i => off('leaf', 0.004, d === 2 ? [0.0062, 0.0062, 0.0016] : d ? [0.0026, 0.0025, 0.0003] : [0.002, 0.0026, 0.0024, 0.0016, 0.0002], { len: 0.62 + wobble(i) * 0.24, el: 74 + wobble(i + 9) * 11, droop: 0.42 + wobble(i + 20) * 0.22, az: i * 137 }));
       if (d === 2) return [...blades, line('head', [[0, 0.0012], [0.8, 0.0012], [0.92, 0.0036], [1, 0.0008]])];

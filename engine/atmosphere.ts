@@ -20,24 +20,29 @@ function sunlight(h: number, mu: number, out: Rgb) { // transmittance from heigh
 
 const LH = 48, LM = 160, table = new Float32Array(LH * LM * 3), muOf = (i: number) => { const v = i / (LM - 1) * 2 - 1; return v * Math.abs(v); };
 for (let h = 0, c: Rgb = [0, 0, 0]; h < LH; h++) for (let m = 0; m < LM; m++) { sunlight((h / (LH - 1)) ** 2 * 80, muOf(m), c); table.set(c, (h * LM + m) * 3); }
-function lookup(h: number, mu: number, out: Rgb) {
-  const y = Math.min(Math.sqrt(Math.max(h, 0) / 80), 1) * (LH - 1), x = (Math.sign(mu) * Math.sqrt(Math.abs(mu)) + 1) / 2 * (LM - 1), j = Math.min(y | 0, LH - 2), i = Math.min(x | 0, LM - 2), v = y - j, u = x - i, a = (j * LM + i) * 3, b = a + LM * 3;
-  for (let k = 0; k < 3; k++) out[k] = (table[a + k] * (1 - u) + table[a + 3 + k] * u) * (1 - v) + (table[b + k] * (1 - u) + table[b + 3 + k] * u) * v;
-  return out;
-}
 
+// Along each row of the table, everything about a view ray that does not depend on where the sun is:
+// distance, height, air and haze on the way, the row of the sunlight table to read, and what is lost on the way back.
+const STEPS = 14, R0 = RG + 0.1, SLOTS = 8, rows = new Float64Array(SKY_H * STEPS * SLOTS), tableRow = new Int32Array(SKY_H * STEPS), slope = new Float64Array(SKY_H);
+for (let j = 0; j < SKY_H; j++) {
+  const v = j / (SKY_H - 1), dy = slope[j] = Math.max(v * v, 0.002), len = Math.min(toTop(0.1, dy), 400); let R = 0, M = 0;
+  for (let i = 0; i < STEPS; i++) {
+    const a = i / STEPS, c = (i + 1) / STEPS, t = len * (a * a + c * c) / 2, dt = len * (c * c - a * a), r = Math.sqrt(R0 * R0 + t * t + 2 * R0 * t * dy), h = r - RG;
+    const dr = Math.exp(-h / 8) * dt, dm = Math.exp(-h / 1.2) * dt, o = (j * STEPS + i) * SLOTS, y = Math.min(Math.sqrt(Math.max(h, 0) / 80), 1) * (LH - 1), row = Math.min(y | 0, LH - 2);
+    R += dr; M += dm; tableRow[j * STEPS + i] = row * LM; rows.set([t, r, dr, dm, y - row, ...BR.map(b => Math.exp(-(b * (R - dr / 2) + BM * 1.1 * (M - dm / 2))))], o);
+  }
+}
 const T: Rgb = [0, 0, 0], rgb: Rgb = [0, 0, 0];
-function skyRay(dy: number, cosAz: number, sy: number) {
-  const sf = Math.sqrt(1 - sy * sy), df = Math.sqrt(1 - dy * dy), nu = dy * sy + df * sf * cosAz, len = Math.min(toTop(0.1, dy), 400), n = 14, g = 0.78;
-  const pr = 0.0597 * (1 + nu * nu), pm = 0.1194 * (1 - g * g) * (1 + nu * nu) / ((2 + g * g) * Math.pow(1 + g * g - 2 * g * nu, 1.5));
-  let R = 0, M = 0; rgb[0] = rgb[1] = rgb[2] = 0;
-  for (let i = 0; i < n; i++) {
-    const a = i / n, c = (i + 1) / n, t = len * (a * a + c * c) / 2, dt = len * (c * c - a * a), r0 = RG + 0.1, r = Math.sqrt(r0 * r0 + t * t + 2 * r0 * t * dy), h = r - RG;
-    const dr = Math.exp(-h / 8) * dt, dm = Math.exp(-h / 1.2) * dt; R += dr; M += dm;
-    lookup(h, Math.max(-1, Math.min(1, (r0 * sy + t * nu) / r)), T);
+function skyRay(j: number, cosAz: number, sy: number) {
+  const dy = slope[j], nu = dy * sy + Math.sqrt(1 - dy * dy) * Math.sqrt(1 - sy * sy) * cosAz, g = 0.78, q = 1 + g * g - 2 * g * nu;
+  const pr = 0.0597 * (1 + nu * nu), pm = 0.1194 * (1 - g * g) * (1 + nu * nu) / ((2 + g * g) * q * Math.sqrt(q)), soft = 0.004 * Math.exp(-Math.abs(sy) * 9);
+  rgb[0] = rgb[1] = rgb[2] = 0;
+  for (let s = 0; s < STEPS; s++) {
+    const o = (j * STEPS + s) * SLOTS, mu = (R0 * sy + rows[o] * nu) / rows[o + 1], x = ((mu < 0 ? -1 : 1) * Math.sqrt(Math.min(1, Math.abs(mu))) + 1) / 2 * (LM - 1), i = Math.min(x | 0, LM - 2), u = x - i;
+    const v = rows[o + 4], a = (tableRow[j * STEPS + s] + i) * 3, b = a + LM * 3, dr = rows[o + 2], dm = rows[o + 3];
     for (let k = 0; k < 3; k++) {
-      const out = Math.exp(-(BR[k] * (R - dr / 2) + BM * 1.1 * (M - dm / 2)));
-      rgb[k] += out * (T[k] * (BR[k] * dr * pr + BM * dm * pm) + (0.045 * T[k] + 0.004 * Math.exp(-Math.abs(sy) * 9)) * (BR[k] * dr + BM * dm)); // last part: light scattered twice or more
+      const sun = (table[a + k] * (1 - u) + table[a + 3 + k] * u) * (1 - v) + (table[b + k] * (1 - u) + table[b + 3 + k] * u) * v;
+      rgb[k] += rows[o + 5 + k] * (sun * (BR[k] * dr * pr + BM * dm * pm) + (0.045 * sun + soft) * (BR[k] * dr + BM * dm)); // last part: light scattered twice or more
     }
   }
   return rgb;
@@ -49,19 +54,22 @@ let last = NaN;
 export function setSky(day: number): number | null {
   if (day === last) return null; last = day;
   const e = day <= 1 ? 0.012 + Math.sin(Math.PI * day) * 0.99 : 0.012 - (day - 1) / 0.2 * 0.34, az = Math.PI * (1.08 * Math.min(day, 1) - 0.04) + 0.35;
-  const sy = Math.sin(e), moon = THREE.MathUtils.smoothstep(day, 1.05, 1.17), data = skyTex.image.data!, amb = [0, 0, 0]; let weight = 0;
+  const sy = Math.sin(e), moon = THREE.MathUtils.smoothstep(day, 1.03, 1.13), low = (1 - THREE.MathUtils.smoothstep(sy, 0.02, 0.22)) * (1 - moon), data = skyTex.image.data!, amb = [0, 0, 0]; let weight = 0;
   const base = [0.0035, 0.0065, 0.0145];
   for (let j = 0; j < SKY_H; j++) for (let i = 0; i < SKY_W; i++) {
-    const v = j / (SKY_H - 1), dy = Math.max(v * v, 0.002), c = skyRay(dy, Math.cos(i / (SKY_W - 1) * Math.PI), sy), k = (j * SKY_W + i) * 4, w = v * v * v;
+    const v = j / (SKY_H - 1), c = skyRay(j, Math.cos(i / (SKY_W - 1) * Math.PI), sy), k = (j * SKY_W + i) * 4, w = v * v * v;
     weight += w;
-    for (let n = 0; n < 3; n++) { const x = c[n] * POWER + base[n] * moon * (1.5 - v * 0.7); amb[n] += x * w; data[k + n] = THREE.DataUtils.toHalfFloat(Math.min(x, 60)); }
+    // A camera would blow the red out around a setting sun. The eye sees it paler.
+    const grey = (c[0] * 0.25 + c[1] * 0.65 + c[2] * 0.1) * 1.15, pale = low * 0.5;
+    for (let n = 0; n < 3; n++) { const x = (c[n] * (1 - pale) + grey * pale) * POWER + base[n] * moon * (1.5 - v * 0.7); amb[n] += x * w; data[k + n] = THREE.DataUtils.toHalfFloat(Math.min(x, 60)); }
   }
   skyTex.needsUpdate = true;
   U.ambCol.value.setRGB(...amb.map(a => a / weight * 1.35) as Rgb);
   U.skySun.value.set(Math.cos(az), Math.sin(az)); U.night.value = moon;
-  sunlight(0.1, sy, T); const s = POWER / Math.PI * (1 - moon);
-  if (day > 1.07) { U.sunDir.value.copy(MOON); U.sunCol.value.setRGB(0.085, 0.105, 0.14).multiplyScalar(THREE.MathUtils.smoothstep(day, 1.07, 1.17)); }
+  const still = THREE.MathUtils.smoothstep; U.mist.value = 0.0042 * (1 - still(day, 0.02, 0.2)) + 0.0011 * still(day, 0.86, 1.02) + 0.0012 * moon + 0.00008;  // cool, still air holds mist
+  sunlight(0.1, sy, T); const s = POWER / Math.PI * (1 - moon) * (1 - THREE.MathUtils.smoothstep(day, 0.995, 1.0105));  // gone before the ground cuts it off
+  if (day > 1.05) { U.sunDir.value.copy(MOON); U.sunCol.value.setRGB(0.066, 0.1, 0.162).multiplyScalar(THREE.MathUtils.smoothstep(day, 1.05, 1.14)); }
   else { U.sunDir.value.set(Math.cos(az) * Math.cos(e), Math.max(sy, 0.012), Math.sin(az) * Math.cos(e)).normalize(); // The eye adapts to a low sun, so bring its colour part of the way back to a warm white.
     const c = T.map(v => v * s), l = c[0] * 0.25 + c[1] * 0.65 + c[2] * 0.1, k = 0.62; U.sunCol.value.setRGB(...[1.32, 0.99, 0.62].map((w, i) => c[i] * (1 - k) + l * w * k) as Rgb); }
-  return Math.min(1.02 / (lum(U.sunCol.value) * 0.3 + lum(U.ambCol.value) * 0.9 + 0.12 * (1 - moon * 0.55)), 14);
+  return (1 - 0.2 * still(sy, 0.35, 0.8)) * (1 - 0.2 * low) * Math.min(1.02 / (lum(U.sunCol.value) * 0.3 + lum(U.ambCol.value) * 0.9 + 0.12 * (1 - moon * 0.55)), 14);
 }

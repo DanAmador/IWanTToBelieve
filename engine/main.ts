@@ -1,12 +1,13 @@
+import { early, link, asked, FIRST, type Drawn } from './early';
 import * as THREE from 'three/webgpu';
-import { pass, vec3, uv, smoothstep, mix, dot, vec4 } from 'three/tsl';
+import { pass, vec3, uv, smoothstep, mix, dot, vec4, renderOutput, screenCoordinate, hash, uint } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { bakeMap, PLAN_N } from './field';
 import { FORMATIONS } from './formations';
-import { U, setField, mapTexture } from './shared';
+import { U, setField, mapTexture, terrainAt } from './shared';
 import { CROPS } from './crops';
 import { Crop } from './crop';
-import { createGround, createCanopy, createTrees, createSky } from './world';
+import { createGround, createCanopy, createTrees, createSky, createMotes, createBirds } from './world';
 import { setSky } from './atmosphere';
 import { Cameras } from './cameras';
 import { createUI } from './ui';
@@ -34,7 +35,6 @@ const COMMON = { density: 1, height: 1, thickness: 1, mess: 0.5, glow: 1, occlus
 let tuned: Tuned = {};                                        // the person's changes, per crop
 // The crop as it was in this field on the day, if this is the crop it was found in.
 const spec = (): CropSpec => { const f = FORMATIONS[state.shape], c = CROPS[state.crop]; return f.stage && f.facts?.crop === state.crop ? { ...c, ...f.stage } : c; };
-const FIRST = FORMATIONS['milk-hill-2001'] ? 'milk-hill-2001' : Object.keys(FORMATIONS)[0], asked = () => { const id = location.hash.replace(/^#\/?/, ''); return Object.hasOwn(FORMATIONS, id) ? id : undefined; };
 const look = (): Look => { const c = spec(); return { ...COMMON, patchy: c.patchy, shine: c.shine, head: c.head, stem: c.stem, leaf: c.leaf, laid: c.laid, ...tuned[state.crop] }; };
 
 async function start(saved: Saved = {}) {
@@ -50,19 +50,18 @@ async function start(saved: Saved = {}) {
   // Maps are drawn on another thread. Each is up to 32 MB, so only the last few are kept.
   const plan: Plan = { n: PLAN_N, metre: 1, data: null }, maps = new Map<FormationId, { tex: THREE.DataTexture; data: Float32Array }>(), KEEP = 3;
   const jobs = new Map<FormationId, { promise: Promise<void>; store(m: BakedMap): void }>();
-  let worker: Worker | null = null;
-  // A worker that cannot start says so only once, so from then on the maps are drawn here, after a pause for the page to paint.
+  // Without a worker the maps are drawn here, after a pause for the page to paint.
   const drawHere = (id: FormationId) => { setTimeout(() => jobs.get(id)?.store(bakeMap(FORMATIONS[id])), 30); };
-  try {
-    worker = new Worker(new URL('./bake.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<{ id: FormationId; map: BakedMap }>) => jobs.get(e.data.id)?.store(e.data.map);
-    worker.onerror = () => { worker?.terminate(); worker = null; for (const id of jobs.keys()) drawHere(id); };
-  } catch { /* not allowed here */ }
+  link.worker?.addEventListener('message', (e: MessageEvent<Drawn>) => jobs.get(e.data.id)?.store(e.data.map));
+  link.worker?.addEventListener('error', () => { for (const id of jobs.keys()) if (id !== early.id || used) drawHere(id); });
+  let used = false; // whether the map begun in early.ts has been collected
   function prepare(id: FormationId): Promise<void> {
     if (maps.has(id)) return Promise.resolve();
     const under = jobs.get(id); if (under) return under.promise;
     const promise = new Promise<void>(done => jobs.set(id, { promise: undefined!, store(m) { const tex = mapTexture(m.texels, m.res); renderer.initTexture(tex); maps.set(id, { tex, data: m.plan }); jobs.delete(id); done(); } }));
-    jobs.get(id)!.promise = promise; if (worker) worker.postMessage(id); else drawHere(id);
+    jobs.get(id)!.promise = promise;
+    if (id === early.id && !used) early.map.then(m => { used = true; if (m) jobs.get(id)?.store(m); else drawHere(id); });
+    else if (link.worker) link.worker.postMessage(id); else drawHere(id);
     return promise;
   }
   function shape(id: FormationId) {
@@ -73,18 +72,24 @@ async function start(saved: Saved = {}) {
   await prepare(state.shape); shape(state.shape);
 
   // Front to back, so what the crop covers is never shaded.
-  const crop = new Crop(), sky = createSky(); [crop, createCanopy(), createTrees(), createGround(), sky].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
+  const crop = new Crop(), sky = createSky(), motes = createMotes(); [crop, createCanopy(), createTrees(), createBirds(), createGround(), sky, motes].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
   const cams = new Cameras(camera, canvas), stand = (id: FormationId) => { const a = FORMATIONS[id].air, up = innerWidth > innerHeight ? a.dist * 0.07 : 0; Object.assign(cams.air, a, { dist: a.dist * Math.max(1.08, 0.72 * innerHeight / innerWidth), x: a.x + Math.sin(a.yaw) * up, z: a.z + Math.cos(a.yaw) * up }); Object.assign(cams.walk, FORMATIONS[id].walk); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
-  const pipeline = new THREE.RenderPipeline(renderer), shot = pass(scene, camera, { samples: 4 }), c = shot.getTextureNode();
-  const edge = smoothstep(0.35, 0.95, uv().sub(0.5).mul(1.15).length()), lit = c.rgb.add(bloom(c, 0.16, 0.65, 1.1).rgb).mul(edge.mul(0.32).oneMinus());
-  pipeline.outputNode = vec4(mix(vec3(dot(lit, vec3(0.25, 0.65, 0.1))), lit.mul(mix(vec3(1), vec3(0.86, 0.97, 1.2), U.night)), U.night.mul(-0.6).add(1.04)).max(0), 1);
+  const pipeline = new THREE.RenderPipeline(renderer), shot = pass(scene, camera, { samples: 4, resolveDepthBuffer: false, storeMultisampledColorBuffer: false, storeMultisampledDepthBuffer: false }), c = shot.getTextureNode();
+  const edge = smoothstep(0.35, 0.95, uv().sub(0.5).mul(1.15).length()), glow = bloom(c, 0.16, 0.65, 1.2), lit = c.rgb.add(glow.rgb).mul(edge.mul(0.3).oneMinus());
+  // Grade: a little more colour, warm lights over cool shadows. By moonlight, less colour and a blue cast.
+  const bright = dot(lit, vec3(0.25, 0.65, 0.1)), tint = mix(vec3(0.9, 0.97, 1.12), vec3(1.025, 1, 0.97), smoothstep(0.02, 0.45, bright.mul(U.exposure)));
+  const graded = mix(vec3(bright), lit.mul(mix(tint, vec3(0.74, 0.93, 1.3), U.night)), U.night.mul(-0.62).add(1.1)).max(0);
+  // Noise of one step in 256 hides the bands an 8-bit screen would show in smooth skies.
+  pipeline.outputColorTransform = false; const dots = uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(8192)));
+  const noise = hash(dots).add(hash(dots.add(uint(77777777)))).sub(1).div(255); pipeline.outputNode = vec4(renderOutput(vec4(graded, 1)).rgb.add(noise), 1);
 
   let grow = 0, exposure = 0, target = 1;
   function dress() { // push the crop and the person's changes into the shaders
     const c = spec(), v = look();
     for (const k of ['stem', 'head', 'leaf', 'laid'] as const) U[k].value.set(v[k]);
     for (const k of ['green', 'through'] as const) U[k].value.set(c[k]);
-    U.petal.value.set(c.petal ?? '#ffffff'); U.canopy.value.set(c.canopy ?? v.head); U.sigma.value.set(...c.sigma);
+    U.petal.value.set(c.petal ?? '#ffffff'); U.canopy.value.set(c.canopy ?? v.head); U.cover.value = c.cover ?? 0.66; U.full.value = c.jitter < 1 ? 1 : 1.5;  // rows thin out a whole row at a time, so the sheet must close sooner
+    U.sigma.value.set(...c.sigma);
     for (const k of ['thickness', 'mess', 'patchy', 'shine', 'glow', 'occlusion', 'clouds'] as const) U[k].value = v[k];
     for (const k of ['rowGap', 'rowDepth', 'rough'] as const) U[k].value = c[k];
     ui.values(v);
@@ -94,9 +99,9 @@ async function start(saved: Saved = {}) {
   const address = () => { if (asked() !== state.shape) history.replaceState(null, '', '#/' + state.shape); };
   let picks = 0; // crops the person has chosen
   const on: Actions = {
-    progress(v) { state.progress = v; state.playing = false; },
+    progress(v) { state.progress = v; state.playing = false; cams.idle = 0; },
     play() { if (!state.playing && state.progress >= 1) state.progress = 0; state.playing = !state.playing; },
-    sun(v) { state.sun = v; }, wind(v) { state.wind = v; }, map() { state.map = !state.map; },
+    sun(v) { state.sun = v; cams.idle = 0; }, wind(v) { state.wind = v; cams.idle = 0; }, map() { state.map = !state.map; },
     crop(id) { picks++; return wear(id); },
     // The old field stays until the new one is ready. A real formation starts in the crop it was found in,
     // unless the person picks another while they wait.
@@ -134,42 +139,57 @@ async function start(saved: Saved = {}) {
     settled = true;
   }
 
-  let W = 0, H = 0, ratio = 0, gpuMs = 0, asking = false, last = performance.now(), ms = 16, clock = 40, tick = 0, power = 1, sharp = 1, judged = 0, cap = 0, settled = false, dropped = 0, wait = 4000;
+  let W = 0, H = 0, ratio = 0, gpuMs = 0, asking = false, last = performance.now(), ms = 16, clock = 40, tick = 0, power = 1, eased = 1, sharp = 1, judged = 0, turned = 0, settled = false, dropped = 0, wait = 4000;
   const fit = () => {
     const w = innerWidth, h = innerHeight; const r = Math.min(devicePixelRatio, 1.5, Math.sqrt(3.7e6 / (w * h))) * sharp; if (w === W && h === H && r === ratio) return; W = w; H = h; ratio = r;
     renderer.setPixelRatio(r); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 66 : 46; camera.updateProjectionMatrix();
   };
+  // The screen's own rhythm, in milliseconds, from the spacing of its callbacks.
+  const beats: number[] = []; let beat = 16.7, called = performance.now(), every = 1;
   function frame(now: number, fixed?: number) {
-    // Up to about 100 frames a second while something is moving, 60 or so otherwise, 30 when another window has focus. Running flat out only heats
-    // the machine until it slows itself down.
-    const gap = (cams.idle < 1.5 || cams.keys.size || cams.pointers.size || state.playing || state.mode === 'walk' ? 8.5 : cams.idle > 5 && !document.hasFocus() ? 30 : 14.5);
-    if (fixed === undefined && now - last < gap) return;
-    if (gap !== cap) { cap = gap; ms = Math.max(gap, 10); }  // do not mistake our own cap for a slow computer
-    const dt = fixed ?? Math.min((now - last) / 1000, 0.1); if (fixed === undefined) { ms += (Math.min(now - last, 250) - ms) * 0.05; last = now; }
+    // Draw on every n-th refresh, so motion is even on any screen: as fast as it goes (up to 144) while something is being
+    // moved, about 60 to 90 otherwise, 30 when nobody has touched the page for a minute and another window has focus.
+    // Running flat out only heats the machine until it slows itself down.
+    const resting = cams.idle > 60 && !document.hasFocus();
+    if (fixed === undefined) {
+      beats.push(now - called); called = now; if (beats.length > 40) { beat = THREE.MathUtils.clamp(beats.sort((a, b) => a - b)[10], 4, 17.5); beats.length = 0; }
+      const goal = cams.idle < 1.5 || cams.keys.size || cams.pointers.size || state.playing || state.mode === 'walk' ? 8.33 : resting ? 33.4 : 16.7;
+      const fits = Math.max(1, Math.floor(goal / beat + 0.2)); const load = gpuMs / beat; let need = Math.max(1, Math.ceil(load / 0.95));
+      if (need < every && load > 0.8 * (every - 1)) need = every;  // speed up only with room to spare, or the pace flips back and forth
+      const n = Math.max(fits, need);
+      if (n !== every) { every = n; ms = Math.max(n * beat, 7); }  // do not mistake our own pace for a slow computer
+      if (Math.round((now - last) / beat) < every) return;
+    }
+    const dt = fixed ?? Math.min((now - last) / 1000, 0.1); if (fixed === undefined) { if (now - last < 900) ms += (Math.min(now - last, 400) - ms) * 0.05; last = now; }  // hidden windows are called once a second: that is not a slow computer
     fit(); clock += dt; grow = Math.min(1, grow + dt / 1.5);
     if (state.playing) { state.progress = Math.min(1, state.progress + dt / FORMATIONS[state.shape].seconds); if (state.progress >= 1) state.playing = false; }
-    const e = setSky(state.sun); if (e) target = e; exposure = exposure ? exposure + (target - exposure) * Math.min(1, dt * 5) : target; renderer.toneMappingExposure = exposure * spec().exposure;
+    const e = setSky(state.sun); if (e) target = e; exposure = exposure ? exposure + (target - exposure) * Math.min(1, dt * 5) : target; renderer.toneMappingExposure = U.exposure.value = exposure * spec().exposure;
+    glow.threshold.value = 1.2 / U.exposure.value; glow.smoothWidth.value = 0.6 / U.exposure.value;  // only what looks bright glows
     U.progress.value = state.progress; U.time.value = clock; U.wind.value = state.wind; U.debug.value += ((state.map ? 1 : 0) - U.debug.value) * Math.min(1, dt * 6);
     U.height.value = spec().height * look().height * (0.4 + 0.6 * (1 - (1 - grow) ** 3));
-    const walk = cams.update(dt), eye = camera.position; U.eye.value.copy(eye); U.walker.value.set(eye.x, eye.z, walk > 0.8 ? (walk - 0.8) * 5 : 0);
+    const walk = cams.update(dt), eye = camera.position; U.eye.value.copy(eye); U.walker.value.set(eye.x, eye.z, walk > 0.8 ? (walk - 0.8) * 5 : 0); motes.visible = walk > 0.8;
+    // Nothing is close to a camera in the air, so spend depth precision on what is far. Trees are under 18 m.
+    const near = THREE.MathUtils.clamp((eye.y - terrainAt(eye.x, eye.z) - 18) * 0.5, 0.06, 4); if (Math.abs(near - camera.near) > camera.near * 0.05) { camera.near = near; camera.updateProjectionMatrix(); }
     U.pixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / (H * renderer.getPixelRatio());
     // More plants per metre from the air, where few are on screen at once.
-    U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.5 + 0.5 * power); crop.near = 0.45 + 0.55 * power;
+    eased += (power - eased) * (fixed === undefined ? Math.min(1, dt * 1.5) : 1);  // so the crop never thins in a jump
+    U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.5 + 0.5 * eased); U.near.value = CROPS[state.crop].reach * (0.45 + 0.55 * eased);
     // One dial, `power`, sets density, how far full detail reaches, and sharpness. Twice a second it moves in proportion
     // to how far the frame cost is from the budget, so a slow machine settles in a second or two. Uses the GPU's own
     // timing where there is one, because a capped frame rate looks just like a slow computer otherwise.
-    if (fixed === undefined && ++tick > 20 && !document.hidden && !self.lab.hold && (gpuMs || settled) && now - judged > 500) {
-      judged = now; const cost = (gpuMs || (ms > Math.max(21, cap * 1.5) ? ms : 7)) * (self.lab.slow ?? 1), off = Math.log(10 / cost);
+    if (fixed === undefined && ++tick > 20 && !document.hidden && !self.lab.hold && (gpuMs || settled) && !resting && now - judged > 500) {
+      judged = now; const cost = (gpuMs || (ms > Math.max(12, 1.4 * every * beat) ? ms : 7)) * (self.lab.slow ?? 1), off = Math.log(10 / cost);
       // Without GPU timing all we can see is missed frames: after each drop, wait twice as long before trying more again.
       if (!gpuMs && off < -0.12 && power > 0) { if (now - dropped > 3000) wait = Math.min(wait * 2, 120000); dropped = now; }
       if (off < -0.12 || (off > 0.25 && (gpuMs || now - dropped > wait))) power = THREE.MathUtils.clamp(power + THREE.MathUtils.clamp(off * 0.45, -0.4, 0.06), 0, 1);
-      const want = Math.min(1, 0.5 + power * 0.8); if (Math.abs(want - sharp) > 0.07 || (want === 1 && sharp < 1)) sharp = want;
+      // Sharpness has few steps, because each change makes new buffers, and it waits before rising again.
+      const want = [1, 0.78, 0.62, 0.5].find(v => v <= 0.52 + power * 0.8)!; if (want < sharp || (want > sharp && now - turned > 3000 && (!gpuMs || cost * (want / sharp) ** 2 < 11))) { sharp = want; turned = now; }
     }
     sky.position.copy(eye); crop.update(camera, renderer.coordinateSystem);
     renderer.setRenderTarget(null);  // compiling in the background can leave another target set (Three.js 0.187)
     pipeline.render(); ui.sync(); ui.tick(dt);
     if (gpu && !asking && tick % 3 === 0) { asking = true; renderer.resolveTimestampsAsync('render').then(() => { const t = renderer.info.render.timestamp; if (t > 0) gpuMs = gpuMs ? gpuMs + (t - gpuMs) * 0.3 : t; }, () => {}).finally(() => { asking = false; }); }
-    if (tick % 20 === 0) ui.stats(`${gpu ? 'WebGPU' : 'WebGL2'}, ${Math.round(1000 / ms)} frames a second${gpuMs ? `, ${gpuMs.toFixed(1)} ms each on the GPU` : ''}. ${Math.round(crop.stats.plants / 1000)}k plants, ${(crop.stats.triangles / 1e6).toFixed(1)}M triangles, detail ${Math.round(power * 100)}%, sharpness ${Math.round(sharp * 100)}%.`);
+    if (tick % 20 === 0) ui.stats(`${gpu ? 'WebGPU' : 'WebGL2'}, ${Math.round(1000 / ms)} frames a second${resting ? ' (resting)' : ''}${gpuMs ? `, ${gpuMs.toFixed(1)} ms each on the GPU` : ''}. ${Math.round(crop.stats.plants / 1000)}k plants, ${(crop.stats.triangles / 1e6).toFixed(1)}M triangles, detail ${Math.round(power * 100)}%, sharpness ${Math.round(sharp * 100)}%.`);
   }
   // For checks: jump to a state and settle there.
   self.lab = { cams, crop, renderer, U, frame, on, state, set(o) { if (o.shape && o.shape !== state.shape && maps.has(o.shape)) show(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); grow = 1; exposure = 0; cams.idle = -1e9; } };

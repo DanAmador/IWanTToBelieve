@@ -44,7 +44,8 @@ function slider(el: Loose<GlobalEventHandlers & HTMLOrSVGElement & Element>, { r
 export function createUI({ crops, formations, plan, state, on }: { crops: Record<CropId, CropSpec>; formations: Record<FormationId, Formation>; plan: Plan; state: State; on: Actions }): UI {
   // ---- The dial: a plan of the formation, filled in as it forms, with the scrubber round the outside.
   const face = $<HTMLCanvasElement>('plan'), n = plan.n, ctx = face.getContext('2d')!, img = ctx.createImageData(n, n); face.width = face.height = n;
-  let drawn = -1;
+  for (let i = 0; i < n * n; i++) { img.data[i * 4] = 246; img.data[i * 4 + 1] = 226; img.data[i * 4 + 2] = 170; }  // only the opacity ever changes
+  let drawn = -1, shown = '';
   const dial = $('dial'), arc = $<SVGCircleElement>('arc'), knob = $<SVGCircleElement>('knob'), R = 72, round = 2 * Math.PI * R;
   (arc.style as { strokeDasharray: string | number }).strokeDasharray = round;
   const dialSync = slider(dial, {
@@ -113,10 +114,11 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
     tick(dt) { idle += dt; if (idle > 15 && $('panel').hidden && $('list').hidden && !document.activeElement?.matches(':focus-visible')) document.body.classList.add('quiet'); },
     values(v) { for (const [k] of [...TUNE, ...COLOURS]) ($('t-' + k) as { value?: string | number }).value = v[k]; },
     sync() {
+      const now = [state.progress, state.playing, state.sun, state.wind, state.crop, state.next, state.shape, state.nextShape, state.mode, state.map].join(); if (now === shown && drawn >= 0) return; shown = now;
       const p = state.progress; $('play').setAttribute('aria-label', state.playing ? 'Pause' : 'Watch it form'); ($('play').dataset as Record<string, unknown>).on = state.playing;
       if (Math.abs(p - drawn) > 0.0015 || (p !== drawn && (p === 0 || p === 1))) {
         drawn = p;
-        for (let i = 0; i < n * n; i++) { const sd = plan.data![i * 2 + 1], t = plan.data![i * 2], inside = clamp(sd / plan.metre + 0.5, 0, 1), down = clamp((p * 1.034 - t) * 30, 0, 1), rim = clamp(1 - Math.abs(sd) / plan.metre, 0, 1); img.data.set([246, 226, 170, Math.max(inside * (0.1 + 0.85 * down), rim * 0.55) * 255], i * 4); }
+        for (let i = 0; i < n * n; i++) { const sd = plan.data![i * 2 + 1], t = plan.data![i * 2], inside = clamp(sd / plan.metre + 0.5, 0, 1), down = clamp((p * 1.034 - t) * 30, 0, 1), rim = clamp(1 - Math.abs(sd) / plan.metre, 0, 1); img.data[i * 4 + 3] = Math.max(inside * (0.1 + 0.85 * down), rim * 0.55) * 255; }
         ctx.putImageData(img, 0, 0);
         (arc.style as { strokeDashoffset: string | number }).strokeDashoffset = round * (1 - p); const a = p * 2 * Math.PI; knob.setAttribute('cx', 80 + Math.sin(a) * R); knob.setAttribute('cy', 80 - Math.cos(a) * R);
       }

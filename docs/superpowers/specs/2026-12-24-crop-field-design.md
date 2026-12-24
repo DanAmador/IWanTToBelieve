@@ -180,6 +180,11 @@ What round 3 settled:
 - Beyond a set distance no plants are drawn, only the canopy sheet, so the 250 m view is cheaper than the 30 m one.
 - Most of the visible lag was stutter, not drawing cost: compiling a crop's shaders, filling the map and rebuilding the sky. The first two now happen in small steps after the page opens, and sunlight through the air is tabulated once.
 - Quality follows the GPU's own timing. WebGL2 has none, so there it follows missed frames and backs off longer after each drop.
+- Detail belongs to the plant, not its tile. How much a plant has thinned out, and which of the three models it uses, depends on its own distance, so nothing changes when a tile changes level. The CPU only has to submit enough tiles.
+- Edges of the formation and tractor lines are softened by the size of a pixel and resolved through the four samples, so they stay unbroken from high up. Plants take on the canopy sheet's colour before they hand over to it.
+- The scene is drawn once with 4x multisampling. Temporal antialiasing was rejected because wind-blown stems smear, and screen-space occlusion and shadow maps because the vector field already gives both without noise.
+- Frames are paced in whole screen refreshes: up to about 120 a second while something is moving, about 60 otherwise, and 30 after a minute untouched in an unfocused window.
+- Mist, drifting pollen and a flock of rooks are procedural and decorative. No source records them.
 - Three.js 0.187 can leave a render target set after `compileAsync`; the frame loop resets it.
 
 What the first five formations settled:
