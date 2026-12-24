@@ -4,6 +4,12 @@ import { terrainAt, FIELD_HALF } from './shared';
 import type { AirView, Mode, Pair, WalkView } from './types';
 const clamp = THREE.MathUtils.clamp;
 
+/** Part of the way from the air view to the walking one, turning the short way round and keeping the horizon level. */
+function level(air: THREE.Quaternion, walk: WalkView, t: number) {
+  const e = new THREE.Euler().setFromQuaternion(air, 'YXZ'), turn = Math.atan2(Math.sin(walk.yaw - e.y), Math.cos(walk.yaw - e.y));
+  return new THREE.Quaternion().setFromEuler(e.set(e.x + (walk.pitch - e.x) * t, e.y + turn * t, 0));
+}
+
 export class Cameras {
   camera: THREE.PerspectiveCamera; el: HTMLElement; mode: Mode; idle: number; drift: boolean;
   air: AirView; airNow: AirView; walk: WalkView; blend: number; bob: number;
@@ -61,8 +67,8 @@ export class Cameras {
     const airPos = new THREE.Vector3(a.x + Math.sin(a.yaw) * Math.cos(a.pitch) * a.dist, up + 0.4 + Math.sin(a.pitch) * a.dist, a.z + Math.cos(a.yaw) * Math.cos(a.pitch) * a.dist);
     airPos.y = Math.max(airPos.y, terrainAt(airPos.x, airPos.z) + 1.5);
     const airQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(airPos, new THREE.Vector3(a.x, up + 0.4, a.z), new THREE.Vector3(0, 1, 0)));
-    const walkPos = new THREE.Vector3(w.x, terrainAt(w.x, w.z) + 1.7 + Math.sin(this.bob) * 0.022, w.z), walkQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(w.pitch, w.yaw, 0, 'YXZ'));
-    this.camera.position.lerpVectors(airPos, walkPos, t); this.camera.quaternion.slerpQuaternions(airQ, walkQ, t); this.camera.updateMatrixWorld();
+    const walkPos = new THREE.Vector3(w.x, terrainAt(w.x, w.z) + 1.7 + Math.sin(this.bob) * 0.022, w.z);
+    this.camera.position.lerpVectors(airPos, walkPos, t); this.camera.quaternion.copy(level(airQ, w, t)); this.camera.updateMatrixWorld();
     return t;
   }
 }

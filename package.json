@@ -11,7 +11,8 @@
     "test": "esbuild test/field.test.ts --bundle --platform=node --format=esm --outfile=.cache/field.test.mjs --log-level=warning && node --test .cache/field.test.mjs",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "plan": "esbuild tools/plan.ts --bundle --platform=node --format=esm --outfile=.cache/plan.mjs --log-level=warning && node .cache/plan.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

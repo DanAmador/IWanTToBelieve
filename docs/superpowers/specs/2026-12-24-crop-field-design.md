@@ -71,17 +71,19 @@ The page opens straight into a finished field at low sun, seen from the air, slo
 
 | Formation | Recorded crop | Why | Size |
 |---|---|---|---|
-| Waden Hill, 19 Apr 2008 | Oilseed rape, mostly green, some yellow | Curved arms, small, first yellow-flower crop | To find |
-| Barbury Castle "pi", 1 Jun 2008 | Barley, green | Stepped spiral ring; satisfying to watch form | To find |
-| Stonehenge "Julia Set", 7 Jul 1996 | Wheat | Spiral of 151 circles | About 900 ft (274 m) |
-| Milk Hill "galaxy", 12 Aug 2001 | Wheat, ripe | Six arms, 409 circles; the performance test | About 800 ft (244 m); sources range 780 to 1,000 ft |
-| Owslebury, 29 Jul 2012 | Maize | Straight lines; tall crop feels different on foot | To find |
+| Waden Hill, 19 Apr 2008 | Oilseed rape coming into flower | Curved arms, small, first yellow-flower crop | 55 m recorded (180 ft; another report says 200 ft) |
+| Barbury Castle "pi", 1 Jun 2008 | Barley, green | Stepped spiral ring; satisfying to watch form | 87 m recorded (285 ft; reports range from 150 to 300 ft) |
+| Stonehenge "Julia Set", 7 Jul 1996 | Wheat, green to gold | A curling chain of 149 circles (often given as 151) | About 157 m, estimated; the well-known 915 ft is said to be along the curve |
+| Milk Hill "galaxy", 12 Aug 2001 | Wheat, ripe | Six arms, 409 circles; the performance test | About 244 m, estimated; sources range from 780 to 1,000 ft |
+| Avebury Avenue, 16 Aug 2010 | Maize | Winged disc along the rows; tall crop feels different on foot | About 100 m, estimated from row spacing |
 
-Facts and crops are from cropdecoder.com's records; Milk Hill's range also reflects a wider search. Check each against a second source when building. If no size is found, estimate it from tramline spacing in photos and label it "estimated" on the page. If a formation proves impractical to rebuild accurately, swap it for one in the same crop and tell the owner.
+**Avebury replaces Owslebury, 29 Jul 2012.** Crop Decoder lists Owslebury as maize, but its ground photos show wheat ears and Temporary Temples files it as wheat. Crop Decoder's maize label is wrong for several other entries too, so check a photo before trusting it.
+
+Facts were checked against a second source, and each recipe was compared with real aerial photos by a reviewer who did not build it. If a formation proves impractical to rebuild accurately, swap it for one in the same crop and tell the owner.
 
 ## Formation recipe
 
-One JSON file per formation, validated in tests. Distances in metres, origin at the centre, angles in degrees anticlockwise from east.
+One TypeScript file per formation in `engine/recipes/` (plain data, with a little helper code where it makes the geometry clearer), validated in tests. Distances in metres, origin at the centre, angles in degrees anticlockwise from east.
 
 - **Facts:** id, name, place, country, date, crop, growth stage (green, flowering, ripe), size with `recorded` or `estimated`, optional GPS, source links, credit.
 - **Provenance:** `rebuilt`, `traced` or `invented` (the later editor).
@@ -179,6 +181,15 @@ What round 3 settled:
 - Most of the visible lag was stutter, not drawing cost: compiling a crop's shaders, filling the map and rebuilding the sky. The first two now happen in small steps after the page opens, and sunlight through the air is tabulated once.
 - Quality follows the GPU's own timing. WebGL2 has none, so there it follows missed frames and backs off longer after each drop.
 - Three.js 0.187 can leave a render target set after `compileAsync`; the frame loop resets it.
+
+What the first five formations settled:
+- Recipes are drawn as seen from above, x right and y up, in the orientation of the photo they were measured from. `tram` says which way the tractor lines run in that drawing, and the page turns the formation to match its own field. The map has z down the page, so placing a recipe also flips it; tests hold the handedness.
+- Shapes: circle, ring, arc, path and polygon. Groups: turns and mirror. Repeat-along-a-path was not needed.
+- Flattened shapes that should read as one must overlap by 0.3 m, or a thin wall shows at the seam.
+- A stage (colours and height for that day) applies only while the formation is shown in the crop it was found in.
+- Maps are drawn in a worker, at 5 cm a texel up to 2048 x 2048. The last three are kept.
+- `npm run plan -- <id> <file.png>` draws a recipe from above, for comparing with photos.
+- The invented "Galaxy" stand-in is gone. "Five circles" stays, labelled as invented.
 
 **TypeScript and deployment (2026-12-24, at the owner's request).** The engine is strict TypeScript, bundled by Vite with Three.js included. `npm run dev` serves it and `npm run check` runs the type check, tests and build. Every push to `main` runs the same check in GitHub Actions and deploys to GitHub Pages. The tools are pinned to versions that run on Node 18, so no Node upgrade was needed; tests use Node's own runner.
 

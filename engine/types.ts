@@ -1,5 +1,5 @@
 // The shapes that more than one module agrees on.
-import type { DataTexture, Node } from 'three/webgpu';
+import type { Node } from 'three/webgpu';
 
 // ---- Shader values ---------------------------------------------------------------------------
 export type Float = Node<'float'>;
@@ -9,24 +9,46 @@ export type V4 = Node<'vec4'>;
 
 // ---- Formations ------------------------------------------------------------------------------
 export type Pair = [number, number];
-/** Which way the crop lies. `out` is how many degrees stems lean away from pure rotation. */
-export type Lay = { type: 'swirl'; turn: number; out?: number } | { type: 'fixed'; angle: number } | { type: 'radial' };
+/** Which way the crop lies. `swirl` turns round the shape's centre (+1 anticlockwise seen from above) with stems leaning `out`
+ *  degrees away from pure rotation; `along` follows a ring, arc or path (+1 the way it is drawn). */
+export type Lay = { type: 'swirl'; turn: number; out?: number } | { type: 'fixed'; angle: number } | { type: 'radial' } | { type: 'along'; turn: number };
 export interface CircleShape { shape: 'circle'; radius: number; at?: Pair }
-export interface RingShape { shape: 'ring'; radius: number; width: number; from?: number; at?: Pair }
-export type Shape = CircleShape | RingShape;
-/** Crop pressed down over `seconds`, from `start`, or overlapping the previous part by the share `with`. */
-export interface Flatten { action?: undefined; seconds: number; start?: number; with?: number; lay: Lay }
+/** `radius` is the middle of the band. */
+export interface RingShape { /** Which way round it falls when its lay has no turn. Set by mirroring. */ way?: 1 | -1; shape: 'ring'; radius: number; width: number; from?: number; at?: Pair }
+/** Part of a ring, from the angle `from` through `sweep` degrees (negative is clockwise), with square ends. */
+export interface ArcShape { shape: 'arc'; radius: number; width: number; from: number; sweep: number; at?: Pair }
+/** A line of constant width with round ends and corners. */
+export interface PathShape { shape: 'path'; points: Pair[]; width: number; at?: Pair }
+/** A filled outline. Falls from its middle outwards, or across it towards `across` degrees. */
+export interface PolygonShape { shape: 'polygon'; points: Pair[]; across?: number; at?: Pair }
+export type Shape = CircleShape | RingShape | ArcShape | PathShape | PolygonShape;
+/** Crop pressed down over `seconds` (by default in proportion to area), from `start`, or overlapping the previous part by the share `with`. */
+export interface Flatten { action?: undefined; seconds?: number; start?: number; with?: number; lay: Lay }
 /** Crop left standing inside an earlier part. */
 export interface Stand { action: 'stand' }
 export type Part = Shape & (Flatten | Stand);
+/** Parts copied `turns` times round the origin, or mirrored in a line through it at `mirror` degrees. Copies form together,
+ *  from `start` seconds or after everything before them. */
+export interface Group { turns?: number; mirror?: number; start?: number; parts: Item[] }
+export type Item = Part | Group;
 export interface Grid { size: number; res: number }
 export interface AirView { yaw: number; pitch: number; dist: number; x: number; z: number }
 export interface WalkView { x: number; z: number; yaw: number; pitch: number }
-export interface Formation { name: string; size: number; seconds: number; parts: () => Part[]; plan: number; air: AirView; walk: WalkView }
-export type FormationId = 'quintuplet' | 'galaxy';
-/** Work that can pause: each `yield` is a place to let a frame through. */
-export type Steps<T> = Generator<void, T, void>;
-export interface BakedMap { tex: DataTexture; data: Float32Array }
+/** How a crop looked on the day, where that differs from its usual colours. */
+export type Stage = Partial<Pick<CropSpec, 'height' | 'stem' | 'head' | 'leaf' | 'laid' | 'green' | 'through' | 'petal' | 'canopy' | 'patchy' | 'shine'>>;
+export interface Source { label: string; url: string }
+/** What is on record about a real formation. */
+export interface Facts {
+  place: string; county: string; country: string; date: string; crop: CropId; stage?: string;
+  /** Longest dimension in metres, and whether someone recorded it or we worked it out. */
+  across: number; size: 'recorded' | 'estimated'; sources: Source[]; note: string;
+}
+/** A formation as data. Metres and degrees as seen from above: x to the right, y up the page, angles anticlockwise from x.
+ *  `tram` is the direction the tractor lines run in that drawing, and `tramGap` the distance between them. */
+export interface Recipe { id: string; name: string; facts?: Facts; stage?: Stage; size: number; seconds: number; tram?: number; tramGap?: number; items: Item[]; plan: number; air: AirView; walk: WalkView }
+export interface Formation extends Omit<Recipe, 'items'> { parts: () => Part[] }
+export type FormationId = string;
+export interface BakedMap { res: number; texels: Uint16Array; plan: Float32Array }
 /** The small picture of a formation on the dial: [fall time, signed distance] per cell. */
 export interface Plan { n: number; metre: number; data: Float32Array | null }
 
@@ -47,7 +69,7 @@ export interface CropSpec {
 
 // ---- The page --------------------------------------------------------------------------------
 export type Mode = 'air' | 'walk';
-export interface State { shape: FormationId; progress: number; playing: boolean; sun: number; wind: number; crop: CropId; mode: Mode; map: boolean; next?: CropId }
+export interface State { shape: FormationId; progress: number; playing: boolean; sun: number; wind: number; crop: CropId; mode: Mode; map: boolean; next?: CropId; nextShape?: FormationId }
 /** Everything the tuning panel can change. */
 export interface Look {
   density: number; height: number; thickness: number; mess: number; glow: number; occlusion: number; clouds: number; patchy: number; shine: number;
@@ -59,7 +81,7 @@ export type Tuned = Partial<Record<CropId, Partial<Look>>>;
 /** What the interface can ask the page to do. */
 export interface Actions {
   progress(v: number): void; play(): void; sun(v: number): void; wind(v: number): void; map(): void;
-  crop(id: CropId): Promise<void>; shape(id: FormationId): void; mode(m: Mode): void;
+  crop(id: CropId): Promise<void>; shape(id: FormationId): Promise<void>; mode(m: Mode): void;
   tune<K extends keyof Look>(k: K, v: Look[K]): void; reset(): void; copy(): string;
 }
 /** What the page can ask of the interface. */

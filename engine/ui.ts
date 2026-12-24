@@ -1,5 +1,5 @@
 // The interface. It knows about crops and the field map only through what it is given, and reports changes by callback.
-import type { Actions, ColourKey, CropId, CropSpec, Formation, FormationId, NumberKey, Pair, Plan, Ribbon, State, UI } from './types';
+import type { Facts, Actions, ColourKey, CropId, CropSpec, Formation, FormationId, NumberKey, Pair, Plan, Ribbon, State, UI } from './types';
 
 /** The DOM turns attribute values into text itself, so numbers and booleans are welcome. */
 type Loose<T> = T & { setAttribute(name: string, value: string | number | boolean): void };
@@ -71,12 +71,27 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
   $('crops').innerHTML = Object.entries(crops).map(([id, c]) => `<button data-crop="${id}" aria-pressed="false"><canvas aria-hidden="true"></canvas><span>${c.name}</span></button>`).join('');
   for (const b of $<Buttons>('crops').children) { drawPlant(b.firstElementChild as HTMLCanvasElement, crops[b.dataset.crop as CropId], FRAMES[b.dataset.crop as CropId]); b.onclick = () => on.crop(b.dataset.crop as CropId); }
 
-  $('shapes').innerHTML = Object.entries(formations).map(([id, f]) => `<button data-shape="${id}" aria-pressed="false">${f.name}</button>`).join('');
+  // ---- Which formation, and what is known about it
+  const day = (f: Facts) => new Date(f.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), size = (f: Facts) => `${f.size === 'estimated' ? 'about ' : ''}${Math.round(f.across)}\u00a0m`;
+  $('shapes').innerHTML = Object.entries(formations).map(([id, { name, facts: f }]) => `<button data-shape="${id}" aria-pressed="false"><b>${name}</b><span>${f ? `${f.date.slice(0, 4)}, ${crops[f.crop].name.toLowerCase()}` : 'Invented'}</span></button>`).join('');
   for (const b of $<Buttons>('shapes').children) b.onclick = () => on.shape(b.dataset.shape as FormationId);
+  const list = (open: boolean) => { $('list').hidden = !open; $('pick').setAttribute('aria-expanded', open); if (open) panel(false); };
+  $('pick').onclick = () => list($('list').hidden); $('done').onclick = () => { list(false); $('pick').focus(); };
+  $('recorded').onclick = () => { const f = formations[state.shape].facts; if (f) on.crop(f.crop); };
+  let told = '';
+  function tell() { // the title, and the facts under it
+    const { name, facts: f } = formations[state.shape], other = !!f && (state.next ?? state.crop) !== f.crop, coming = !!state.nextShape && state.nextShape !== state.shape, key = state.shape + other + (coming ? state.nextShape : ''); if (key === told) return; told = key;
+    if (coming) { $('facts').textContent = `Growing ${formations[state.nextShape!].name}`; return; }
+    $('name').textContent = name; $('recorded').hidden = !other;
+    $('facts').textContent = !f ? 'An invented pattern, not a real field' : `${day(f)}, ${other ? `found in ${crops[f.crop].name.toLowerCase()}` : f.stage ?? crops[f.crop].name.toLowerCase()}, ${size(f)} across`;
+    if (f) $('recorded').textContent = `Back to ${crops[f.crop].name.toLowerCase()}`;
+    $('where').textContent = f ? `${f.place}, ${f.county}, ${f.country}` : name; $('note').textContent = f ? f.note : 'A classic layout from the early years, drawn for this page.';
+    $('sources').innerHTML = f ? 'Sources: ' + f.sources.map(s => `<a href="${s.url}" target="_blank" rel="noopener">${s.label}</a>`).join(', ') : ''; $('made').hidden = !f;
+  }
 
   // ---- Views and tuning
   $('air').onclick = () => on.mode('air'); $('walk').onclick = () => on.mode('walk'); $('map').onclick = () => on.map();
-  const panel = (open: boolean) => { $('panel').hidden = !open; $('tune').setAttribute('aria-expanded', open); };
+  const panel = (open: boolean) => { $('panel').hidden = !open; $('tune').setAttribute('aria-expanded', open); if (open) list(false); };
   $('tune').onclick = () => panel($('panel').hidden); $('shut').onclick = () => { panel(false); $('tune').focus(); };
   $('sliders').innerHTML = TUNE.map(([k, l, a, b]) => `<label for="t-${k}">${l}</label><input type="range" id="t-${k}" min="${a}" max="${b}" step="0.01">`).join('');
   $('colours').innerHTML = COLOURS.map(([k, l]) => `<label for="t-${k}"><input type="color" id="t-${k}">${l}</label>`).join('');
@@ -95,13 +110,13 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
   return {
     redraw() { drawn = -1; },
     stats: t => { $('stats').textContent = t; },
-    tick(dt) { idle += dt; if (idle > 15 && $('panel').hidden && !document.activeElement?.matches(':focus-visible')) document.body.classList.add('quiet'); },
+    tick(dt) { idle += dt; if (idle > 15 && $('panel').hidden && $('list').hidden && !document.activeElement?.matches(':focus-visible')) document.body.classList.add('quiet'); },
     values(v) { for (const [k] of [...TUNE, ...COLOURS]) ($('t-' + k) as { value?: string | number }).value = v[k]; },
     sync() {
       const p = state.progress; $('play').setAttribute('aria-label', state.playing ? 'Pause' : 'Watch it form'); ($('play').dataset as Record<string, unknown>).on = state.playing;
       if (Math.abs(p - drawn) > 0.0015 || (p !== drawn && (p === 0 || p === 1))) {
         drawn = p;
-        for (let i = 0; i < n * n; i++) { const sd = plan.data![i * 2 + 1], t = plan.data![i * 2], inside = clamp(sd / plan.metre + 0.5, 0, 1), down = clamp((p * 1.02 - t) * 30, 0, 1), rim = clamp(1 - Math.abs(sd) / plan.metre, 0, 1); img.data.set([246, 226, 170, Math.max(inside * (0.1 + 0.85 * down), rim * 0.55) * 255], i * 4); }
+        for (let i = 0; i < n * n; i++) { const sd = plan.data![i * 2 + 1], t = plan.data![i * 2], inside = clamp(sd / plan.metre + 0.5, 0, 1), down = clamp((p * 1.034 - t) * 30, 0, 1), rim = clamp(1 - Math.abs(sd) / plan.metre, 0, 1); img.data.set([246, 226, 170, Math.max(inside * (0.1 + 0.85 * down), rim * 0.55) * 255], i * 4); }
         ctx.putImageData(img, 0, 0);
         (arc.style as { strokeDashoffset: string | number }).strokeDashoffset = round * (1 - p); const a = p * 2 * Math.PI; knob.setAttribute('cx', 80 + Math.sin(a) * R); knob.setAttribute('cy', 80 - Math.cos(a) * R);
       }
@@ -109,7 +124,7 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
       $('time').textContent = TIMES.find(([t]) => state.sun <= t)![1]; if (document.activeElement !== $('wind')) ($('wind') as { value?: string | number }).value = state.wind;
       dialSync(); sunSync();
       for (const b of $<Buttons>('crops').children) b.setAttribute('aria-pressed', b.dataset.crop === (state.next ?? state.crop));
-      for (const b of $<Buttons>('shapes').children) b.setAttribute('aria-pressed', b.dataset.shape === state.shape);
+      for (const b of $<Buttons>('shapes').children) b.setAttribute('aria-pressed', b.dataset.shape === (state.nextShape ?? state.shape)); tell();
       $('air').setAttribute('aria-pressed', state.mode === 'air'); $('walk').setAttribute('aria-pressed', state.mode === 'walk'); $('map').setAttribute('aria-pressed', state.map); document.body.dataset.mode = state.mode;
     },
   };

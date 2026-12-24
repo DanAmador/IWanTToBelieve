@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>I want to believe</title>
-<meta name="claude:search" content="Real-time 3D crop circles, from a five-circle design to a 244 m galaxy of 409 circles, that you can fly over or walk through, in wheat, barley, rapeseed, maize or meadow. Watch the crop being laid down with a dial, move the sun from dawn to moonlight, and change the wind. An interactive graphics prototype, a crop circle viewer or procedural vegetation demo.">
+<meta name="claude:search" content="Real crop circles rebuilt in 3D, among them the Milk Hill galaxy of 409 circles, the Stonehenge Julia set and the Barbury Castle pi, that you can fly over or walk through in the crop they were found in. Watch the crop being laid down with a dial, move the sun from dawn to moonlight, and change the wind. An interactive graphics prototype, a crop circle viewer or procedural vegetation demo.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@400;500;600&family=Almendra:wght@700&display=swap">
 <style>
@@ -31,10 +31,23 @@ nav button[aria-pressed=true]::after,nav button[aria-expanded=true]::after{trans
 nav i{width:1px;margin:13px 7px;background:#fdf6e459}
 #deck{position:fixed;left:28px;right:28px;bottom:20px;display:grid;grid-template-columns:216px minmax(0,1fr) 216px;align-items:end;gap:20px;pointer-events:none}
 #deck>*{pointer-events:auto}
-#shapes{display:flex;gap:16px;margin-bottom:8px;white-space:nowrap}
-#shapes button{min-height:36px;font-size:16px;opacity:.82}
-#shapes button:hover,#shapes button[aria-pressed=true]{opacity:1}
-#shapes button[aria-pressed=true]{color:var(--gold)}
+#about{position:fixed;left:28px;top:60px;max-width:min(420px,calc(100% - 56px));z-index:1}
+#pick{min-height:44px;font-size:20px;display:flex;align-items:center;gap:10px;text-align:left}
+#pick::after{content:"";width:9px;height:9px;margin-top:-5px;border:solid var(--gold);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s;flex:none}
+#pick[aria-expanded=true]::after{transform:rotate(225deg);margin-top:5px}
+#facts{margin:-6px 0 0;text-shadow:0 1px 6px #0f0c06b3}
+#recorded{min-height:44px;color:var(--gold);text-shadow:0 1px 6px #0f0c06b3}
+#list{position:fixed;left:20px;top:142px;width:340px;max-height:calc(100% - 370px);min-height:200px;overflow:auto;scrollbar-width:thin;scrollbar-color:#fdf6e466 #0000;padding:12px 20px 18px;background:#15120bf0;border-radius:4px;z-index:2}
+#list header{display:flex;justify-content:space-between;align-items:center}
+#list h2{margin:0;font-size:18px;font-weight:600}
+#list #where{margin-top:16px}
+#list p{margin:6px 0 0;font-weight:400}
+#list a{color:var(--gold)}
+#done{min-height:44px;color:var(--gold)}
+#shapes button{display:flex;justify-content:space-between;align-items:baseline;gap:14px;width:100%;min-height:44px;padding:10px 0;text-align:left;border-bottom:1px solid #fdf6e426}
+#shapes b{font-weight:500;font-size:16px}
+#shapes span{font-size:14px;font-weight:400;opacity:.85;text-align:right}
+#shapes button:hover b,#shapes button[aria-pressed=true] b{color:var(--gold)}
 #dial{position:relative;width:160px;height:160px;touch-action:none;cursor:pointer}
 #plan{position:absolute;inset:17px;width:126px;height:126px;border-radius:50%}
 #dial svg{position:absolute;inset:0}
@@ -87,12 +100,14 @@ input[type=color]::-webkit-color-swatch{border:2px solid #fdf6e4;border-radius:5
 h1{left:16px;top:14px;font-size:28px}nav{left:6px;right:6px;top:48px;gap:0}nav button{padding:0 10px}nav button::after{left:10px;right:10px}nav i{margin:13px 4px}
 #deck{left:12px;right:12px;bottom:10px;grid-template-columns:128px minmax(0,1fr);gap:8px 14px}#crops{grid-column:1/-1;grid-row:1}#crops button{max-width:none;font-size:14px}#crops canvas{width:58px;height:68px}
 #dial{width:128px;height:128px}#dial svg{width:128px;height:128px}#plan{inset:14px;width:100px;height:100px}#light{justify-self:end}#sun{width:184px;height:109px}#shade-low{height:340px}
-#panel{left:12px;right:12px;width:auto;top:96px;max-height:44%}}
+#panel{left:12px;right:12px;width:auto;top:96px;max-height:44%}
+#about{left:16px;top:88px}#stick{left:auto;right:16px}#list{left:12px;right:12px;width:auto;top:166px;max-height:calc(100% - 180px)}}
 @media(max-height:560px){
 h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{padding:0 8px;font-size:15px}nav button::after{left:8px;right:8px}nav i{margin:13px 3px}
 #deck{left:12px;right:12px;bottom:8px;grid-template-columns:84px minmax(0,1fr) 108px;gap:0 10px}#crops{grid-column:auto;grid-row:auto;flex-wrap:wrap;gap:0 12px}#crops canvas{display:none}#crops button{width:auto;max-width:none;min-height:32px;padding:0;font-size:15px;align-content:center}#crops button[aria-pressed=true]{transform:none}
-#shapes{gap:10px;margin:0}#shapes button{font-size:14px;min-height:30px}#dial,#dial svg{width:84px;height:84px}#plan{inset:9px;width:66px;height:66px}#play{width:36px;height:36px;margin:-18px}#light{padding-right:0}#sun{width:108px;height:64px}#time{font-size:22px}#breeze{display:none}
-#shade-low{height:130px}#shade-top{height:70px}#stick{bottom:108px;left:14px;width:84px;height:84px}#panel{top:46px;max-height:calc(100% - 56px)}}
+#dial,#dial svg{width:84px;height:84px}#plan{inset:9px;width:66px;height:66px}#play{width:36px;height:36px;margin:-18px}#light{padding-right:0}#sun{width:108px;height:64px}#time{font-size:22px}#breeze{display:none}
+#shade-low{height:130px}#shade-top{height:70px}#stick{bottom:108px;left:14px;width:84px;height:84px}#panel{top:46px;max-height:calc(100% - 56px)}
+#about{left:14px;top:36px}#pick{font-size:16px;min-height:36px}#facts{font-size:14px}#list{top:8px;left:12px;right:auto;width:min(340px,calc(100% - 24px));max-height:calc(100% - 16px);min-height:0}}
 @media(max-height:560px) and (max-width:560px){h1{display:none}nav{left:4px;right:auto}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -101,11 +116,13 @@ h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{pa
 <canvas id="view" aria-label="A field with a crop circle in it, seen in 3D. Drag to look around, scroll to zoom, W A S D to move."></canvas>
 <div class="shade ui" id="shade-top"></div><div class="shade ui" id="shade-low"></div>
 <h1 class="ui">I want to believe</h1>
+<div id="about" class="ui"><button id="pick" aria-expanded="false" aria-controls="list"><span id="name"></span></button><p id="facts"></p><button id="recorded" hidden></button></div>
+<section id="list" aria-label="Formations" hidden><header><h2>Formations</h2><button id="done">Close</button></header><div id="shapes" role="group" aria-label="Formation"></div><h2 id="where"></h2><p id="note"></p><p id="made">Rebuilt by eye from photographs. The layout follows the real one. The way the crop lies and the order it falls in are our best guess.</p><p id="sources"></p></section>
 <nav class="ui" aria-label="View"><button id="air" aria-pressed="true">Air</button><button id="walk" aria-pressed="false">Walk</button><i></i><button id="map" aria-pressed="false">Vector field</button><button id="tune" aria-expanded="false" aria-controls="panel">Tune</button></nav>
 <div id="stick" class="ui" aria-hidden="true"><i></i></div>
 <section id="panel" aria-label="Tune the look" hidden><header><h2>Tune this crop</h2><button id="shut">Close</button></header><div id="sliders"></div><div id="colours"></div><div class="act"><button id="copy">Copy my settings</button><button id="reset">Reset</button></div><textarea id="settings" aria-label="Settings to copy" readonly hidden></textarea><p id="stats"></p></section>
 <div id="deck" class="ui">
-<div id="forming"><div id="shapes" role="group" aria-label="Formation"></div><div id="dial" aria-label="How much of the formation has formed"><canvas id="plan" aria-hidden="true"></canvas><svg viewBox="0 0 160 160" aria-hidden="true"><circle id="track" cx="80" cy="80" r="72"/><circle id="arc" cx="80" cy="80" r="72"/><circle id="knob" cx="80" cy="8" r="7"/></svg><button id="play" aria-label="Watch it form"></button></div></div>
+<div id="forming"><div id="dial" aria-label="How much of the formation has formed"><canvas id="plan" aria-hidden="true"></canvas><svg viewBox="0 0 160 160" aria-hidden="true"><circle id="track" cx="80" cy="80" r="72"/><circle id="arc" cx="80" cy="80" r="72"/><circle id="knob" cx="80" cy="8" r="7"/></svg><button id="play" aria-label="Watch it form"></button></div></div>
 <div id="crops" role="group" aria-label="Crop"></div>
 <div id="light"><svg id="sun" viewBox="0 0 216 128" aria-label="Time of day"><path id="path" d="M24 98A80 80 0 0 1 184 98"/><path id="below" d="M184 98A80 80 0 0 1 168.7 145" /><line id="horizon" x1="4" y1="98" x2="204" y2="98"/><text id="time" x="104" y="84"></text><circle id="disc" r="10"/></svg><label id="breeze" for="wind">Wind<input type="range" id="wind" min="0" max="1.2" step="0.01"></label></div>
 </div>

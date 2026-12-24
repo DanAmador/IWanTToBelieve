@@ -1,15 +1,16 @@
 import * as THREE from 'three/webgpu';
 import { pass, vec3, uv, smoothstep, mix, dot, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { bakeSteps, sampleField, finish, FORMATIONS } from './field';
-import { U, setField, halfSteps, FIELD_RES } from './shared';
+import { bakeMap, PLAN_N } from './field';
+import { FORMATIONS } from './formations';
+import { U, setField, mapTexture } from './shared';
 import { CROPS } from './crops';
 import { Crop } from './crop';
 import { createGround, createCanopy, createTrees, createSky } from './world';
 import { setSky } from './atmosphere';
 import { Cameras } from './cameras';
 import { createUI } from './ui';
-import type { Actions, AirView, BakedMap, CropId, FormationId, Look, Mode, Plan, State, Steps, Tuned, WalkView } from './types';
+import type { Actions, AirView, BakedMap, CropId, CropSpec, FormationId, Look, Mode, Plan, State, Tuned, WalkView } from './types';
 
 /** What is kept when the page is reloaded in place. */
 interface Saved { state?: Partial<State>; tuned?: Tuned; walk?: WalkView; air?: AirView }
@@ -28,13 +29,17 @@ declare global {
   interface Navigator { readonly gpu?: object }
 }
 
-const state: State = { shape: 'galaxy', progress: 1, playing: false, sun: 0.93, wind: 0.4, crop: 'wheat', mode: 'air', map: false };
+const state: State = { shape: '', progress: 1, playing: false, sun: 0.93, wind: 0.4, crop: 'wheat', mode: 'air', map: false };
 const COMMON = { density: 1, height: 1, thickness: 1, mess: 0.5, glow: 1, occlusion: 1, clouds: 0.5 };
 let tuned: Tuned = {};                                        // the person's changes, per crop
-const look = (): Look => { const c = CROPS[state.crop]; return { ...COMMON, patchy: c.patchy, shine: c.shine, head: c.head, stem: c.stem, leaf: c.leaf, laid: c.laid, ...tuned[state.crop] }; };
+// The crop as it was in this field on the day, if this is the crop it was found in.
+const spec = (): CropSpec => { const f = FORMATIONS[state.shape], c = CROPS[state.crop]; return f.stage && f.facts?.crop === state.crop ? { ...c, ...f.stage } : c; };
+const FIRST = FORMATIONS['milk-hill-2001'] ? 'milk-hill-2001' : Object.keys(FORMATIONS)[0], asked = () => { const id = location.hash.replace(/^#\/?/, ''); return Object.hasOwn(FORMATIONS, id) ? id : undefined; };
+const look = (): Look => { const c = spec(); return { ...COMMON, patchy: c.patchy, shine: c.shine, head: c.head, stem: c.stem, leaf: c.leaf, laid: c.laid, ...tuned[state.crop] }; };
 
 async function start(saved: Saved = {}) {
-  Object.assign(state, saved.state, { playing: false }); tuned = saved.tuned ?? {}; if (!CROPS[state.crop]) state.crop = 'wheat'; if (!FORMATIONS[state.shape]) state.shape = 'galaxy';
+  Object.assign(state, saved.state, { playing: false, next: undefined, nextShape: undefined }); tuned = saved.tuned ?? {}; if (!CROPS[state.crop]) state.crop = 'wheat';
+  if (!saved.state || !FORMATIONS[state.shape]) { state.shape = asked() ?? FIRST; state.crop = FORMATIONS[state.shape].facts?.crop ?? 'wheat'; }
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const forceWebGL = new URLSearchParams(location.search).has('webgl');
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, trackTimestamp: !forceWebGL && !!navigator.gpu });
@@ -42,30 +47,41 @@ async function start(saved: Saved = {}) {
   renderer.toneMapping = THREE.NeutralToneMapping;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, 1, 0.06, 12000);
 
-  // Bake a formation once: a texture for the GPU and a small plan for the dial. Written as steps so that the ones not
-  // on screen can be made a few milliseconds at a time.
-  const n = 220, plan: Plan = { n, metre: 1, data: null }, maps: Record<string, BakedMap | undefined> = {}, jobs: Record<string, Steps<void> | undefined> = {};
-  function* make(id: FormationId): Steps<void> {
-    const f = FORMATIONS[id], grid = { size: f.size, res: FIELD_RES }, baked = yield* bakeSteps(f.parts(), grid), data = new Float32Array(n * n * 2);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const s = sampleField(baked, grid, (i / n - 0.5) * f.plan, (j / n - 0.5) * f.plan); data[(j * n + i) * 2] = s[2]; data[(j * n + i) * 2 + 1] = s[3]; }
-    maps[id] = { tex: yield* halfSteps(baked, FIELD_RES), data };
+  // Maps are drawn on another thread. Each is up to 32 MB, so only the last few are kept.
+  const plan: Plan = { n: PLAN_N, metre: 1, data: null }, maps = new Map<FormationId, { tex: THREE.DataTexture; data: Float32Array }>(), KEEP = 3;
+  const jobs = new Map<FormationId, { promise: Promise<void>; store(m: BakedMap): void }>();
+  let worker: Worker | null = null;
+  // A worker that cannot start says so only once, so from then on the maps are drawn here, after a pause for the page to paint.
+  const drawHere = (id: FormationId) => { setTimeout(() => jobs.get(id)?.store(bakeMap(FORMATIONS[id])), 30); };
+  try {
+    worker = new Worker(new URL('./bake.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<{ id: FormationId; map: BakedMap }>) => jobs.get(e.data.id)?.store(e.data.map);
+    worker.onerror = () => { worker?.terminate(); worker = null; for (const id of jobs.keys()) drawHere(id); };
+  } catch { /* not allowed here */ }
+  function prepare(id: FormationId): Promise<void> {
+    if (maps.has(id)) return Promise.resolve();
+    const under = jobs.get(id); if (under) return under.promise;
+    const promise = new Promise<void>(done => jobs.set(id, { promise: undefined!, store(m) { const tex = mapTexture(m.texels, m.res); renderer.initTexture(tex); maps.set(id, { tex, data: m.plan }); jobs.delete(id); done(); } }));
+    jobs.get(id)!.promise = promise; if (worker) worker.postMessage(id); else drawHere(id);
+    return promise;
   }
   function shape(id: FormationId) {
-    if (!maps[id]) finish(jobs[id] ??= make(id));
-    setField(maps[id]!.tex, FORMATIONS[id].size); plan.data = maps[id]!.data; plan.metre = FORMATIONS[id].plan / n;
+    const m = maps.get(id)!; maps.delete(id); maps.set(id, m);  // most recent last
+    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N;
+    for (const [old, { tex }] of maps) if (maps.size > KEEP && old !== id) { maps.delete(old); tex.dispose(); }
   }
-  shape(state.shape);
+  await prepare(state.shape); shape(state.shape);
 
   // Front to back, so what the crop covers is never shaded.
   const crop = new Crop(), sky = createSky(); [crop, createCanopy(), createTrees(), createGround(), sky].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
-  const cams = new Cameras(camera, canvas), stand = (id: FormationId) => { Object.assign(cams.air, FORMATIONS[id].air); Object.assign(cams.walk, FORMATIONS[id].walk); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
+  const cams = new Cameras(camera, canvas), stand = (id: FormationId) => { const a = FORMATIONS[id].air, up = innerWidth > innerHeight ? a.dist * 0.07 : 0; Object.assign(cams.air, a, { dist: a.dist * Math.max(1.08, 0.72 * innerHeight / innerWidth), x: a.x + Math.sin(a.yaw) * up, z: a.z + Math.cos(a.yaw) * up }); Object.assign(cams.walk, FORMATIONS[id].walk); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
   const pipeline = new THREE.RenderPipeline(renderer), shot = pass(scene, camera, { samples: 4 }), c = shot.getTextureNode();
   const edge = smoothstep(0.35, 0.95, uv().sub(0.5).mul(1.15).length()), lit = c.rgb.add(bloom(c, 0.16, 0.65, 1.1).rgb).mul(edge.mul(0.32).oneMinus());
   pipeline.outputNode = vec4(mix(vec3(dot(lit, vec3(0.25, 0.65, 0.1))), lit.mul(mix(vec3(1), vec3(0.86, 0.97, 1.2), U.night)), U.night.mul(-0.6).add(1.04)).max(0), 1);
 
   let grow = 0, exposure = 0, target = 1;
   function dress() { // push the crop and the person's changes into the shaders
-    const c = CROPS[state.crop], v = look();
+    const c = spec(), v = look();
     for (const k of ['stem', 'head', 'leaf', 'laid'] as const) U[k].value.set(v[k]);
     for (const k of ['green', 'through'] as const) U[k].value.set(c[k]);
     U.petal.value.set(c.petal ?? '#ffffff'); U.canopy.value.set(c.canopy ?? v.head); U.sigma.value.set(...c.sigma);
@@ -73,17 +89,31 @@ async function start(saved: Saved = {}) {
     for (const k of ['rowGap', 'rowDepth', 'rough'] as const) U[k].value = c[k];
     ui.values(v);
   }
+  // The old crop stays until the new one's shaders are ready.
+  async function wear(id: CropId) { state.next = id; await ready(id); if (state.next !== id || state.crop === id) return; state.crop = id; crop.use(id, CROPS[id]); dress(); grow = 0; }
+  const address = () => { if (asked() !== state.shape) history.replaceState(null, '', '#/' + state.shape); };
+  let picks = 0; // crops the person has chosen
   const on: Actions = {
     progress(v) { state.progress = v; state.playing = false; },
     play() { if (!state.playing && state.progress >= 1) state.progress = 0; state.playing = !state.playing; },
     sun(v) { state.sun = v; }, wind(v) { state.wind = v; }, map() { state.map = !state.map; },
-    // The old crop stays until the new one's shaders are ready.
-    async crop(id) { state.next = id; await ready(id); if (state.next !== id || state.crop === id) return; state.crop = id; crop.use(id, CROPS[id]); dress(); grow = 0; },
-    shape(id) { if (id === state.shape) return; state.shape = id; shape(id); stand(id); state.progress = 1; state.playing = false; ui.redraw(); },
+    crop(id) { picks++; return wear(id); },
+    // The old field stays until the new one is ready. A real formation starts in the crop it was found in,
+    // unless the person picks another while they wait.
+    async shape(id) {
+      state.nextShape = id; const before = picks; await prepare(id); if (state.nextShape !== id) return; if (state.shape === id) return address();
+      show(id); const found = FORMATIONS[id].facts?.crop; if (found && picks === before) wear(found);
+    },
     mode(m) { state.mode = m; cams.setMode(m); },
     tune(k, v) { (tuned[state.crop] ??= {})[k] = v; dress(); }, reset() { delete tuned[state.crop]; dress(); },
     copy: () => 'Field settings: ' + JSON.stringify({ crop: state.crop, sun: +state.sun.toFixed(3), wind: state.wind, changes: tuned }),
   };
+  function show(id: FormationId) {
+    state.shape = state.nextShape = id; shape(id); stand(id); state.progress = 1; state.playing = false; dress(); ui.redraw();
+    address();
+  }
+  addEventListener('hashchange', () => { const id = asked() ?? (/^#?\/?$/.test(location.hash) ? FIRST : undefined); if (id) on.shape(id); else address(); });
+  if (location.hash) address();
   const ui = createUI({ crops: CROPS, formations: FORMATIONS, plan, state, on });
   crop.use(state.crop, CROPS[state.crop]); dress(); cams.setMode(state.mode); if (state.mode === 'walk') cams.blend = 1;
   if (saved.walk) Object.assign(cams.walk, saved.walk); if (saved.air) { Object.assign(cams.air, saved.air); Object.assign(cams.airNow, saved.air); }
@@ -98,12 +128,8 @@ async function start(saved: Saved = {}) {
   })();
   // Once the first view is up, get everything else ready in the gaps between frames.
   async function getReady() {
-    const gap = () => new Promise(r => setTimeout(r, 12));
-    for (const id in FORMATIONS) if (!maps[id]) {
-      const job = jobs[id] ??= make(id as FormationId);
-      for (let done: boolean | undefined = false; !done && !maps[id]; await gap()) for (const t = performance.now(); !done && performance.now() - t < 5;) done = job.next().done;
-      renderer.initTexture(maps[id]!.tex);
-    }
+    const ids = Object.keys(FORMATIONS), next = ids[(ids.indexOf(state.shape) + 1) % ids.length];
+    await prepare(next);
     for (const id in CROPS) { await new Promise(r => setTimeout(r, 150)); await ready(id as CropId); }
     settled = true;
   }
@@ -122,9 +148,9 @@ async function start(saved: Saved = {}) {
     const dt = fixed ?? Math.min((now - last) / 1000, 0.1); if (fixed === undefined) { ms += (Math.min(now - last, 250) - ms) * 0.05; last = now; }
     fit(); clock += dt; grow = Math.min(1, grow + dt / 1.5);
     if (state.playing) { state.progress = Math.min(1, state.progress + dt / FORMATIONS[state.shape].seconds); if (state.progress >= 1) state.playing = false; }
-    const e = setSky(state.sun); if (e) target = e; exposure = exposure ? exposure + (target - exposure) * Math.min(1, dt * 5) : target; renderer.toneMappingExposure = exposure * CROPS[state.crop].exposure;
+    const e = setSky(state.sun); if (e) target = e; exposure = exposure ? exposure + (target - exposure) * Math.min(1, dt * 5) : target; renderer.toneMappingExposure = exposure * spec().exposure;
     U.progress.value = state.progress; U.time.value = clock; U.wind.value = state.wind; U.debug.value += ((state.map ? 1 : 0) - U.debug.value) * Math.min(1, dt * 6);
-    U.height.value = CROPS[state.crop].height * look().height * (0.4 + 0.6 * (1 - (1 - grow) ** 3));
+    U.height.value = spec().height * look().height * (0.4 + 0.6 * (1 - (1 - grow) ** 3));
     const walk = cams.update(dt), eye = camera.position; U.eye.value.copy(eye); U.walker.value.set(eye.x, eye.z, walk > 0.8 ? (walk - 0.8) * 5 : 0);
     U.pixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / (H * renderer.getPixelRatio());
     // More plants per metre from the air, where few are on screen at once.
@@ -146,7 +172,7 @@ async function start(saved: Saved = {}) {
     if (tick % 20 === 0) ui.stats(`${gpu ? 'WebGPU' : 'WebGL2'}, ${Math.round(1000 / ms)} frames a second${gpuMs ? `, ${gpuMs.toFixed(1)} ms each on the GPU` : ''}. ${Math.round(crop.stats.plants / 1000)}k plants, ${(crop.stats.triangles / 1e6).toFixed(1)}M triangles, detail ${Math.round(power * 100)}%, sharpness ${Math.round(sharp * 100)}%.`);
   }
   // For checks: jump to a state and settle there.
-  self.lab = { cams, crop, renderer, U, frame, on, state, set(o) { if (o.shape) on.shape(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); grow = 1; exposure = 0; cams.idle = -1e9; } };
+  self.lab = { cams, crop, renderer, U, frame, on, state, set(o) { if (o.shape && o.shape !== state.shape && maps.has(o.shape)) show(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); grow = 1; exposure = 0; cams.idle = -1e9; } };
   frame(performance.now(), 0); await renderer.setAnimationLoop(t => frame(t));
   getReady();
   const l = document.getElementById('loading')!; l.classList.add('done'); setTimeout(() => l.remove(), 900);

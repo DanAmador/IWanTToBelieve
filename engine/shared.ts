@@ -1,13 +1,14 @@
 // Uniforms, noise, terrain, wind and light: everything the crop, ground, canopy and trees have in common.
 import * as THREE from 'three/webgpu';
 import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, acos } from 'three/tsl';
-import type { Detail, Float, Pair, Steps, V2, V3, V4 } from './types';
+import { TURN } from './land';
+import type { Detail, Float, Pair, V2, V3, V4 } from './types';
 
-export const FIELD_RES = 2048, FIELD_HALF = 200, TURN = 0.35;
+export const FIELD_HALF = 200;
 // Colours act as vec3 in shaders, but the types give 'color' nodes only half of the vec3 operators.
 const col = (c: string) => uniform(new THREE.Color(c)) as THREE.Node as THREE.UniformNode<'vec3', THREE.Color>, v3 = (...a: [x: number, y: number, z: number]) => uniform(new THREE.Vector3(...a));
 export const U = {
-  progress: uniform(1), fieldSize: uniform(64), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
+  progress: uniform(1), fieldSize: uniform(64), tramGap: uniform(24), tramShift: uniform(7), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
   // The crop, set from crops.ts
   height: uniform(0.9), stem: col('#a88a4a'), head: col('#c08a3a'), leaf: col('#a08a4c'), petal: col('#f0c810'), laid: col('#cfae6c'),
   green: col('#8a9a3c'), canopy: col('#b4823a'), patchy: uniform(0.6), sigma: v3(1.1, 1.7, 2.9), through: col('#ffc060'), rowGap: uniform(0.125), rowDepth: uniform(0.1), rough: uniform(1),
@@ -59,16 +60,11 @@ export const speck = (p: V2, metres: number): V4 => texture(whiteTex, p.div(metr
 
 // ---- The formation -----------------------------------------------------------------------------
 // One texture per formation, all kept on the GPU, so changing formation only changes which one is read.
-export function* halfSteps(f32: Float32Array, res: number): Steps<THREE.DataTexture> {
-  const d = new Uint16Array(f32.length), half = THREE.DataUtils.toHalfFloat, one = half(1), far = half(-8);
-  for (let i = 0; i < d.length; i += 4) {
-    if (i % 262144 === 0) yield;
-    if (f32[i + 3] === -8) { d[i] = d[i + 2] = one; d[i + 3] = far; } else for (let c = 0; c < 4; c++) d[i + c] = half(f32[i + c]);
-  }
-  const t = new THREE.DataTexture(d, res, res, THREE.RGBAFormat, THREE.HalfFloatType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+export function mapTexture(texels: Uint16Array, res: number): THREE.DataTexture {
+  const t = new THREE.DataTexture(texels as Uint16Array<ArrayBuffer>, res, res, THREE.RGBAFormat, THREE.HalfFloatType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
 const fieldNode = texture(new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType));
-export function setField(tex: THREE.DataTexture, size: number) { fieldNode.value = tex; U.fieldSize.value = size; }
+export function setField(tex: THREE.DataTexture, size: number, tramGap = 24) { fieldNode.value = tex; U.fieldSize.value = size; U.tramGap.value = tramGap; }
 export const field = (p: V2): V4 => fieldNode.sample(p.div(U.fieldSize).add(0.5)).level(0 as never);
 const reached = (f: V4, late: Float) => { const t = f.z.mul(0.93).add(0.012).add(late); return smoothstep(t, t.add(0.05), U.progress); };
 // How far down the crop is at this point now. Purely a function of progress, so scrubbing is exact.
@@ -92,8 +88,8 @@ export const terrain = (p: V2): Float => {
     .add(far.mul(far).mul(far.mul(-2).add(3)).mul(sin(p.x.mul(0.0024).add(2)).mul(cos(p.y.mul(0.0021).add(0.4))).mul(44).add(58)
       .add(sin(p.x.mul(0.0061).sub(p.y.mul(0.0047))).mul(19)).add(sin(p.x.mul(0.013).add(p.y.mul(0.011))).mul(5))));
 };
-// Tractor lines: pairs of wheel tracks every 24 m. 0 in a track, 1 in crop. Takes field coordinates.
-export const tramline = (q: V2): Float => smoothstep(0.15, 0.26, fract(q.x.add(sin(q.y.mul(0.021)).mul(0.5)).add(7).div(24)).sub(0.5).mul(24).abs().sub(0.95).abs());
+// Tractor lines: pairs of wheel tracks, usually every 24 m. 0 in a track, 1 in crop. Takes field coordinates.
+export const tramline = (q: V2): Float => smoothstep(0.15, 0.26, fract(q.x.add(sin(q.y.mul(0.021)).mul(0.5)).add(U.tramShift).div(U.tramGap)).sub(0.5).mul(U.tramGap).abs().sub(0.95).abs());
 export const inField = (q: V2): Float => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs(), q.y.abs())).oneMinus();
 
 // Slow variation across the field: x is soil (height and ripeness), y is finer clumping, z and w are spare.
