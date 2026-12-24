@@ -1,8 +1,8 @@
 // The ground, the canopy sheet, the surrounding countryside, trees and the sky dome.
 import * as THREE from 'three/webgpu';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Fn, positionWorld, positionLocal, normalLocal, attribute, varyingProperty, vec2, vec3, vec4, float, mix, smoothstep, normalize, dot, max, min, pow, distance, length, fract, floor, exp, hash, uint, sin, cos, step, screenCoordinate, Discard, clamp, instanceIndex, mod, cross, abs } from 'three/tsl';
-import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toField, cpuToField, fallen, fbmMip, speck, patches, cropTop, gustAt, cloudShade, sunThrough, skySeen, lightPlant, withHaze, skyColour, fieldColour, pixelAt, pictured, patchesMip, drilled, clumpsMip, tracks, lookInto } from './shared';
+import { Fn, positionWorld, positionLocal, normalLocal, attribute, varyingProperty, vec2, vec3, vec4, float, mix, smoothstep, normalize, dot, max, min, pow, distance, length, fract, floor, exp, hash, uint, sin, cos, step, screenCoordinate, Discard, clamp, instanceIndex, mod, cross, abs, log2, exp2 } from 'three/tsl';
+import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toField, cpuToField, fallen, fbmMip, speck, patches, cropTop, gustAt, cloudShade, sunThrough, skySeen, lightPlant, withHaze, skyColour, fieldColour, pixelAt, pictured, closing, grain, rollsMip, patchesMip, drilled, clumpsMip, tracks, lookInto } from './shared';
 import { PLANE } from './patch';
 import { clearOf } from './props';
 import { TURN } from './land';
@@ -49,7 +49,9 @@ function groundMaterial(away: boolean) {
       for (let i = 0; i < 8; i++) { const at = p.add(lay0.mul((i - 3.5) * 0.047)); fine.addAssign(speck(i % 2 ? vec2(at.x.mul(0.8).sub(at.y.mul(0.6)), at.x.mul(0.6).add(at.y.mul(0.8))) : vec2(at.x.mul(0.34).add(at.y.mul(0.94)), at.y.mul(0.34).sub(at.x.mul(0.94))), i % 2 ? 0.029 : 0.037).x); }
       const streak = smoothstep(0.32, 0.68, fine.div(8)), crumb = speck(p, 0.09).y.mul(0.5).add(fbmMip(p, 3.1).x.mul(0.5)).toVar();
       // The same metre-wide passes the plants are laid in: neighbours lie at slightly different angles, so they catch the light in turn.
-      const pass = sin(f.w.div(1.15).add(fbmMip(p, 9).x.mul(1.6)).mul(6.2832)).mul(fbmMip(p, 31).z).mul(smoothstep(0.04, 0.2, px).oneMinus()).mul(U.mess.mul(0.5)).toVar();
+      // From higher up only every second, fourth, … pass can be told apart, so the bands widen by octaves and the swirl never blurs away.
+      const step2 = max(log2(px.mul(9).div(1.15)), 0).toVar(), k2 = floor(step2).toVar(), band = (o: Float) => sin(f.w.div(exp2(o).mul(1.15)).add(fbmMip(p, 9).x.mul(0.6)).add(fbmMip(p, 29).w.mul(3)).add(o.mul(0.31)).mul(6.2832));
+      const bands = mix(band(k2), band(k2.add(1)), smoothstep(0.1, 0.9, step2.sub(k2))).mul(smoothstep(0.3, 0.75, fbmMip(p, 19).z)).toVar(), pass = bands.mul(U.mess.mul(0.5)).toVar(), g = grain(q, px).toVar();
       const wander = fbmMip(p, 23).y.sub(0.5).mul(1.1).mul(U.mess).add(pass), cw = cos(wander), sw = sin(wander), lay = vec2(lay0.x.mul(cw).sub(lay0.y.mul(sw)), lay0.x.mul(sw).add(lay0.y.mul(cw)));
       // Beyond the last plants, the floor stands in for the cut wall seen under the edge of the canopy sheet.
       // The height is where this line of sight crosses the edge, so walls keep their depth from any angle.
@@ -63,7 +65,7 @@ function groundMaterial(away: boolean) {
       const standing = mix(U.stem, U.crown, smoothstep(0.62, 0.95, up1.add(stems.mul(0.16))).mul(U.rowDepth.greaterThan(0.5).select(0.25, 1))).mul(smoothstep(0.25, 0.75, stems).mul(1.1).add(0.35)).mul(mix(float(1), float(0.5), track));
       const earth = lightPlant({ albedo: mix(U.soil.mul(crumb.mul(0.9).add(0.45)), standing, wall), T: mix(vec3(0.6, 0, 0.8), vec3(0.05, 1, 0), wall), n: normalize(mix(up, vec3(to.x, 0.35, to.y), wall)), V, sun, sky, leafy: mix(float(1), float(0.5), wall), gloss: float(0) });
       const T = normalize(vec3(lay.x, 0.1, lay.y));
-      const mat = lightPlant({ albedo: U.laid.mul(streak.mul(0.8).add(0.32)).mul(pt.y.mul(0.5).add(0.76)), T, n: up, V, sun, sky, leafy: float(0.25), gloss: float(1.4) }).mul(smoothstep(40, 160, dist).mul(0.22).add(1));
+      const mat = lightPlant({ albedo: U.laid.mul(streak.mul(0.8).add(0.32)).mul(pt.y.mul(0.5).add(0.76)), T, n: up, V, sun, sky, leafy: float(0.25), gloss: float(1.4) }).mul(smoothstep(40, 160, dist).mul(0.22).add(1)).mul(bands.mul(0.2).add(g.mul(smoothstep(0.012, 0.05, px)).mul(0.12)).sub(dot(lay, V.xz).mul(0.34).mul(smoothstep(15, 90, dist))).add(1));  // as on a mown lawn, stems lying away from the viewer look lighter
       return { f, colour: mix(earth, mix(earth, mat, ease), mix(tramline(q, px.mul(0.3)), float(1), ease.mul(0.6))), home: inField(q) };
     };
 
@@ -99,7 +101,7 @@ export function createGround() {
 // They are lit here, by the same light and at the depth they were met, so they match the plants they take over from.
 export function createCanopy() {
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
-  const view = () => normalize(U.eye.sub(positionWorld)), share = (V: V3) => pictured(positionWorld.xz, distance(U.eye, positionWorld).div(U.range), V.y);
+  const view = () => normalize(U.eye.sub(positionWorld)), share = (V: V3) => closing(positionWorld.xz, distance(U.eye, positionWorld).div(U.range), V.y);
   m.opacityNode = Fn(() => clamp(share(view()).mul(1.25).add(weave().mul(0.25)), 0, 1))();
   m.positionNode = Fn(() => vec3(positionLocal.x, terrain(positionLocal.xz).add(U.height.mul(cropTop(patches(positionLocal.xz))).mul(PLANE)), positionLocal.z))();
   m.colorNode = Fn(() => {
@@ -108,17 +110,18 @@ export function createCanopy() {
     const track = tracks(q.add(vec2(rag.y.sub(0.5).mul(0.25), 0))).toVar(), thin = smoothstep(0.05, 0.16, px).toVar();  // close by a track is a real gap, and further off a dark line
     const gone = max(fallen(f, rag.x.sub(0.5).mul(0.5), float(0), soft), track.mul(thin.oneMinus())).toVar();
     Discard(gone.greaterThan(0.97).or(inField(q).lessThan(0.5)).or(share(V).lessThan(0.001)));
-    const flat = toField(V.xz), met = lookInto(q, vec3(flat.x, V.y, flat.y)), coarse = pow(clamp(U.pixel.div(0.00079), 1, 3), 0.35).toVar(), crown = met.crown.mul(coarse).min(1).toVar(), leaf = min(met.leaf, crown.oneMinus()).toVar(), top = cropTop(pt).toVar(), share01 = clamp(met.high, 0.03, 1.15).toVar(), y = share01.mul(U.height).mul(top).toVar();
+    const flat = toField(V.xz), gust = gustAt(p, false).mul(U.wind).toVar(), g = grain(q, px).mul(smoothstep(0.04, 0.35, V.y).mul(0.6).add(0.4)).toVar(), far = smoothstep(1, 7, dist.div(U.range)).toVar(), met = lookInto(q.sub(toField(U.windDir).mul(gust.mul(U.height).mul(0.3))), vec3(flat.x, V.y, flat.y)),  // heads sway with each gust
+       coarse = pow(clamp(U.pixel.div(0.00079), 1, 3), 0.35).toVar(), crown = clamp(met.crown.mul(coarse).add(g.mul(U.speckle.x).mul(met.crown).mul(met.crown.oneMinus().add(0.35))), 0, 1).toVar(), leaf = min(met.leaf, crown.oneMinus()).toVar(), top = cropTop(pt).toVar(), share01 = clamp(met.high.add(g.mul(0.08)), 0.03, 1.15).toVar(), y = share01.mul(U.height).mul(top).toVar();
     // Colour as crop.ts mixes it: by part, by how ripe this patch is, by clump and by drill pass.
     const unripe = smoothstep(0.42, 0.74, pt.x.mul(0.75).add(pt.z.mul(0.25))).mul(U.patchy).mul(0.75), low = smoothstep(0.05, 0.7, share01);
     const green = mix(mix(U.stem.mul(mix(vec3(0.6, 0.68, 0.5), vec3(1), low)), U.leaf.mul(share01.mul(0.4).add(0.8)), leaf.div(max(crown.oneMinus(), 0.05)).min(1)), U.green, unripe);
-    const albedo = mix(green, mix(U.crown, U.green, unripe.mul(U.ripens)), crown).mul(met.tone).mul(pt.y.mul(0.5).add(0.76)).mul(drilled(q)).mul(clumpsMip(q)).mul(fbmMip(vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6))), 19).w.sub(0.5).mul(smoothstep(0.1, 0.4, px).oneMinus()).mul(0.4).add(1)).toVar();
+    const albedo = mix(green, mix(U.crown, U.green, unripe.mul(U.ripens)), crown).mul(met.tone).mul(pt.y.mul(0.5).add(0.76)).mul(drilled(q)).mul(clumpsMip(q)).mul(rollsMip(p)).mul(g.mul(mix(U.speckle.y, U.speckle.y.mul(0.55), far)).add(1)).mul(fbmMip(vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6))), 19).w.sub(0.5).mul(smoothstep(0.1, 0.4, px).oneMinus()).mul(0.4).add(1)).toVar();
     // A wave of wind tips the heads over, which shows from the sky as light running across the field.
-    const gust = gustAt(p, false).mul(U.wind).toVar(), T = normalize(vec3(U.windDir.x.mul(gust).mul(0.5), 1, U.windDir.y.mul(gust).mul(0.5)));
+    const T = normalize(vec3(U.windDir.x.mul(gust).mul(0.5), 1, U.windDir.y.mul(gust).mul(0.5)));
     const back = min(U.height.mul(PLANE).sub(y).div(max(V.y, 0.1)), 3), at = p.sub(V.xz.mul(back)).toVar();
     const sun = sunThrough(at, y, top, 2), sky = skySeen(f, y, float(0), float(0));
     const lit = lightPlant({ albedo, T, n: normalize(V.add(vec3(0, 0.9, 0))), V, sun, sky, leafy: leaf.add(crown.mul(U.ripens.mul(-0.65).add(1))), gloss: gust.mul(1.5).add(0.8), many: 1 }).mul(mix(U.match.x, U.match.y, smoothstep(0.3, 0.92, V.y))).mul(coarse).mul(track.mul(thin).mul(-0.72).add(1))
-      .mul(smoothstep(1, 6, dist.div(U.range)).mul(U.match.z).add(1));  // far off, only the sunlit tops are left to see
+      .mul(smoothstep(1, 6, dist.div(U.range)).mul(U.match.z).add(1)).mul(gust.sub(0.2).mul(far).mul(0.5).add(1));  // far off, only the sunlit tops are left to see
     return vec4(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), positionWorld.sub(U.eye), dist, positionWorld.y), gone.oneMinus());  // edges resolve through the pixel's four samples
   })();
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(FIELD_HALF * 2, FIELD_HALF * 2, 200, 200).rotateX(-Math.PI / 2).rotateY(-TURN), m); mesh.frustumCulled = false; return mesh;

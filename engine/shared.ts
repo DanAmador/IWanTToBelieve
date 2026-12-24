@@ -1,6 +1,6 @@
 // Uniforms, noise, terrain, wind and light: everything the crop, ground, canopy and trees have in common.
 import * as THREE from 'three/webgpu';
-import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, floor, step, hash, uint, acos, abs, select, atan, int, mod, log, dFdx, dFdy } from 'three/tsl';
+import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, floor, step, hash, uint, acos, abs, select, atan, int, mod, log, log2, exp2, dFdx, dFdy } from 'three/tsl';
 import { TURN } from './land';
 import { RISE, ROUND, LAYERS, DEEP, TOP, type Patch } from './patch';
 import type { Detail, Float, Pair, V2, V3, V4 } from './types';
@@ -18,7 +18,7 @@ export const U = {
   sunDir: v3(0, 1, 0), sunCol: col('#fff'), ambCol: col('#fff'), skySun: uniform(new THREE.Vector2(1, 0)), night: uniform(0), haze: uniform(0.00042), mist: uniform(0), exposure: uniform(1), clouds: uniform(0.5),
   soil: col('#4b3626'),
   // View
-  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), near: uniform(1), last: uniform(new THREE.Vector2(3.2, 1.5)), patch: uniform(new THREE.Vector2(3, 3)), match: v3(1, 1, 0), debug: uniform(0),
+  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), near: uniform(1), last: uniform(new THREE.Vector2(3.2, 1.5)), patch: uniform(new THREE.Vector2(3, 3)), match: v3(1, 1, 0), speckle: uniform(new THREE.Vector2(0.5, 0.42)), debug: uniform(0),
 };
 
 // ---- Noise -------------------------------------------------------------------------------------
@@ -146,6 +146,25 @@ export const lastPlants = (rising: Float): Float => mix(U.last.x, U.last.y, smoo
 export const RAGGED = 0.25;  // the most it moves in or out, as a share
 export const ragged = (p: V2, ranges: Float): Float => ranges.mul(clamp(fbm(p, 37).y.sub(0.5), -RAGGED, RAGGED).add(1));
 export const pictured = (p: V2, ranges: Float, rising: Float): Float => { const last = lastPlants(rising); return smoothstep(last.mul(0.42), last.mul(0.78), ragged(p, ranges)); };
+
+// The same moment for the sheet of pictures, but clump by clump and over a much longer way, so that no zoom passes it all at once.
+export const closing = (p: V2, ranges: Float, rising: Float): Float => {
+  const own = clamp(fbmMip(p, 5.3).x.mul(0.6).add(fbmMip(p, 1.7).z.mul(0.4)).sub(0.5).mul(2.2).add(0.5), 0, 1), t = clamp(ragged(p, ranges).div(lastPlants(rising)).sub(0.22).div(0.5), 0, 1);
+  return smoothstep(own.sub(0.22), own.add(0.22), t.mul(1.44).sub(0.22));
+};
+// Grain a pixel or two across at every height, fixed to the ground and drawn out the way the field was drilled: each octave gives way to one twice as large as it
+// becomes too small to see. Without it crop turns to smooth paint from the air. -1..1, evenly spread about 0.
+export const grain = (q: V2, px: Float): Float => {
+  const size = max(log2(px.mul(1.15).div(0.024)), 0).toVar(), k = floor(size).toVar(), t = smoothstep(0.1, 0.9, size.sub(k)).toVar(), gx = dFdx(q).toVar(), gy = dFdy(q).toVar();
+  const at = (o: Float, turn: number) => { const m = exp2(o).mul(0.024 * 256).toVar(), c = Math.cos(turn), s = Math.sin(turn), r = (v: V2) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c))).div(m); const long = vec2(1, 0.5); return texture(whiteTex, r(q.mul(long)).add(o.mul(0.37))).grad(r(gx.mul(long)), r(gy.mul(long))).x.sub(0.5); };
+  return mix(at(k, 0.08), at(k.add(1), 0.08), t).div(sqrt(t.mul(t).add(t.oneMinus().mul(t.oneMinus())))).mul(2);
+};
+// The top of a crop is never level: it rolls with the soil and the wind, and low sun picks that out. A light multiplier.
+const rollsOf = (read: (p: V2, m: number) => V4) => (p: V2): Float => {
+  const top = (v: V2) => read(v, 43).x.add(read(vec2(v.y, v.x.negate()), 17).w.mul(0.45)), low = U.sunDir.y.max(0.12), d = U.sunDir.xz.div(max(length(U.sunDir.xz), 0.01)).mul(1.3);
+  return clamp(top(p.sub(d)).sub(top(p.add(d))).mul(float(0.55).div(low.add(0.12))).mul(U.sunDir.y.max(0).mul(8).min(1)), -0.4, 0.45).add(1);
+};
+export const rolls = rollsOf(fbm), rollsMip = rollsOf(fbmMip);
 
 // Lighter and darker streaks a few metres across, drawn out the way the field was drilled. Takes field coordinates.
 // Two layers, a little askew, so that neither shows its repeat.

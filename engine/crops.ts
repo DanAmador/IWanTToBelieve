@@ -21,7 +21,7 @@ const dryLeaves = (list: DryLeaf[]): Ribbons => d => (d ? list.slice(1) : list).
 
 export const CROPS: Record<CropId, CropSpec> = {
   wheat: {
-    name: 'Wheat', match: [0.58, 0.62, 0.3], spacing: [0.06, 0.06], height: 0.92, vary: 0.26, jitter: 1, sway: 1, nod: 1, reach: 1, exposure: 1,
+    name: 'Wheat', match: [0.58, 0.62, 0.3], speckle: [0.5, 0.5], spacing: [0.06, 0.06], height: 0.92, vary: 0.26, jitter: 1, sway: 1, nod: 1, reach: 1, exposure: 1,
     stem: '#b9a26c', head: '#cbb076', leaf: '#ab9a6c', laid: '#cdb886', green: '#9a9a52', through: '#ffd79a', sigma: [1.0, 1.15, 1.45], patchy: 0.6, rowGap: 0.125, rowDepth: 0.12, rough: 1, shine: 0.6,
     ribbons: cereal(0.0023, dryLeaves([[0.22, 20, 0.2, 0.004, 1.1], [0.42, 160, 0.25, 0.0048, 1], [0.64, 290, 0.24, 0.005, 0.85]]), d => d === 2
       ? [line('head', [[0, 0.0026], [0.14, 0.003], [0.84, 0.0038], [0.93, 0.0082], [1, 0.0022]])]
@@ -58,7 +58,7 @@ export const CROPS: Record<CropId, CropSpec> = {
     },
   },
   maize: {
-    name: 'Maize', match: [0.7, 0.56, 0.9], spacing: [0.75, 0.17], height: 2.3, vary: 0.26, jitter: 0.17, sway: 0.35, nod: 0, reach: 2.6, exposure: 1.08,
+    name: 'Maize', match: [0.7, 0.66, 0.6], speckle: [0.6, 0.75], spacing: [0.75, 0.17], height: 2.3, vary: 0.26, jitter: 0.17, sway: 0.35, nod: 0, reach: 2.6, exposure: 1.08,
     stem: '#7b8648', head: '#a48d58', leaf: '#4d6b30', petal: '#d8c06a', laid: '#9a9c55', green: '#7f8542', through: '#d3e27c', sigma: [1.5, 1.1, 2.2], patchy: 0.8, rowGap: 0.75, rowDepth: 0.75, rough: 1.6, shine: 0.85,
     ribbons: d => {
       const n = [11, 8, 5][d], out = [line('stem', (d === 2 ? [0, 0.88] : d ? [0, 0.12, 0.9] : [0, 0.06, 0.14, 0.4, 0.7, 0.9]).map(s => [s, 0.0125 * (1 - s * 0.6)]))];

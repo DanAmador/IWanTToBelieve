@@ -4,7 +4,7 @@
 // when a tile changes level.
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, varyingProperty, uint, float, vec2, vec3, vec4, hash, mix, smoothstep, step, exp2, distance, length, normalize, cross, dot, sin, cos, max, min, radians, select, sign, abs, atan, floor, fract, log2, If, cameraProjectionMatrix, cameraViewMatrix, Discard } from 'three/tsl';
-import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour, steered, drilled, clumps, lastPlants, ragged, RAGGED } from './shared';
+import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour, steered, drilled, clumps, lastPlants, ragged, rolls, RAGGED } from './shared';
 import { GAPS } from './patch';
 import type { CropId, CropSpec, Detail } from './types';
 
@@ -55,8 +55,8 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     // Between two models each plant swaps at its own moment.
     const finer = (e: number) => step(smoothstep(e * 0.75, e, dist.div(U.near)), h4.mul(0.998).add(0.001));
     const mine = (detail < 2 ? finer(SWAP[detail]) : float(1)).mul(detail ? finer(SWAP[detail - 1]).oneMinus() : 1);
-    const last = lastPlants(U.eye.y.sub(ground).sub(0.5).div(dist)).toVar(), hand = ragged(p, ranges).add(h4.sub(0.5).mul(0.12)).toVar();
-    const keep = select(low.lessThan(64), smoothstep(0.62, 0.96, ranges.div(low)), float(0)).oneMinus().mul(smoothstep(last.mul(0.74), last, hand).oneMinus()).mul(mine).mul(crop.jitter < 1 ? step(GAPS, h6) : 1).toVar();
+    const last = lastPlants(U.eye.y.sub(ground).sub(0.5).div(dist)).toVar(), hand = ragged(p, ranges).div(last).sub(h4.mul(0.4)).toVar();  // each at its own moment
+    const keep = select(low.lessThan(64), smoothstep(0.62, 0.96, ranges.div(low)), float(0)).oneMinus().mul(smoothstep(0.5, 0.6, hand).oneMinus()).mul(mine).mul(crop.jitter < 1 ? step(GAPS, h6) : 1).toVar();
 
     // Most of the work below is only for plants that can be seen. The others collapse to a point.
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(p.x, ground.add(U.height.mul(0.5)), p.y, 1)).toVar(), room = clip.w.add(U.height.mul(4));
@@ -112,7 +112,7 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     pos.assign(at.add(A.mul(half).mul(side)));
 
     // Colour: by part, by plant, by clump, and by how ripe this patch of soil has made it.
-    const tone = h1.mul(0.5).add(0.74).mul(pt.y.mul(0.5).add(0.76)).mul(drilled(fq)).mul(clumps(fq));
+    const tone = h1.mul(0.5).add(0.74).mul(pt.y.mul(0.5).add(0.76)).mul(drilled(fq)).mul(clumps(fq)).mul(rolls(p));
     const base = mix(U.stem.mul(mix(vec3(0.6, 0.68, 0.5), vec3(1), smoothstep(0.05, 0.7, s))), U.head, head).toVar();
     base.assign(mix(base, U.leaf.mul(mix(float(0.72), float(1.12), s.add(h4.mul(0.4)))), leaf));
     base.assign(mix(base, U.head.mul(1.22), awn));

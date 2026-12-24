@@ -68,6 +68,8 @@ export interface CropSpec {
   sigma: [number, number, number]; patchy: number; rowGap: number; rowDepth: number; rough: number; shine: number; blooms?: number;
   /** How bright the distant pictures are drawn, seen from low down and from above, so that they match the plants (measured), and how much brighter they get with distance. */
   match: [low: number, above: number, far: number];
+  /** Grain of the distant crop: how much stem shows between the heads, and how much light and shade there is. */
+  speckle?: Pair;
   ribbons: (detail: Detail) => Ribbon[];
 }
 

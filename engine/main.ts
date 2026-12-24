@@ -101,7 +101,7 @@ async function start(saved: Saved = {}) {
     for (const k of ['green', 'through'] as const) U[k].value.set(c[k]);
     U.petal.value.set(c.petal ?? '#ffffff'); const showy = !!c.petal && !c.blooms && c.jitter === 1; U.crown.value.set(showy ? c.petal! : v.head); U.ripens.value = showy ? 0 : 1;  // rapeseed is coloured by its flowers
     reachOf.set(c.jitter < 1 || showy ? 3 : 4.5, c.jitter < 1 || showy ? 0.95 : 1.25);  // rows thin out a whole row at a time, and flowers are costly, so from above their pictures take over sooner
-    U.sigma.value.set(...c.sigma); U.match.value.set(...c.match);
+    U.sigma.value.set(...c.sigma); U.match.value.set(...c.match); U.speckle.value.set(...(c.speckle ?? [0.5, 0.42]));
     for (const k of ['thickness', 'mess', 'patchy', 'shine', 'glow', 'occlusion', 'clouds'] as const) U[k].value = v[k];
     for (const k of ['rowGap', 'rowDepth', 'rough'] as const) U[k].value = c[k];
     ui.values(v);
@@ -186,7 +186,7 @@ async function start(saved: Saved = {}) {
     // More plants per metre from the air, where few are on screen at once.
     eased += (power - eased) * (fixed === undefined ? Math.min(1, dt * 1.5) : 1);  // so the crop never thins in a jump
     U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.5 + 0.5 * eased); U.near.value = CROPS[state.crop].reach * (0.45 + 0.55 * eased);
-    if (!self.lab?.fixedLast) U.last.value.copy(reachOf).divideScalar(0.65 + 0.35 * eased);  // less detail means fewer, wider plants, never that they end nearer by
+    if (!self.lab?.fixedLast) U.last.value.set(reachOf.x / (0.65 + 0.35 * eased), reachOf.y);  // seen from low down, less detail means fewer, wider plants and not that they end nearer by. From above, the pictures must close before the plants thin out
     // One dial, `power`, sets density, how far full detail reaches, and sharpness. Twice a second it moves in proportion
     // to how far the frame cost is from the budget, so a slow machine settles in a second or two. Uses the GPU's own
     // timing where there is one, because a capped frame rate looks just like a slow computer otherwise.
@@ -196,7 +196,7 @@ async function start(saved: Saved = {}) {
       if (!gpuMs && off < -0.12 && power > 0) { if (now - dropped > 3000) wait = Math.min(wait * 2, 120000); dropped = now; }
       if (off < -0.12 || (off > 0.25 && (gpuMs || now - dropped > wait))) power = THREE.MathUtils.clamp(power + THREE.MathUtils.clamp(off * 0.45, -0.4, 0.06), 0, 1);
       // Sharpness has few steps, because each change makes new buffers, and it waits before rising again.
-      const want = [1, 0.78, 0.62, 0.5].find(v => v <= 0.52 + power * 0.8)!; if (want < sharp || (want > sharp && now - turned > 3000 && (!gpuMs || cost * (want / sharp) ** 2 < 11))) { sharp = want; turned = now; }
+      const want = [1, 0.78, 0.62, 0.5].find(v => v <= 0.52 + power * 0.8)!; if ((want < sharp && (cams.idle > 0.7 || cost > 24)) || (want > sharp && now - turned > 3000 && (!gpuMs || cost * (want / sharp) ** 2 < 11))) { sharp = want; turned = now; }
     }
     sky.position.copy(eye); crop.update(camera, renderer.coordinateSystem);
     renderer.setRenderTarget(null);  // compiling in the background can leave another target set (Three.js 0.187)
