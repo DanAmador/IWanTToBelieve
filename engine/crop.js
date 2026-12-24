@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { Fn, attribute, varyingProperty, uint, float, vec2, vec3, vec4, hash, mix, smoothstep, step, exp2, distance, length, normalize, cross, dot, sin, cos, max, min, pow, mod, radians, select, sign, abs, atan, Discard } from 'three/tsl';
 import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour } from './shared.js';
 
-const N = 32, LEVELS = 7, OFFSET = 8192, CAP = 4096, PART = { stem: 0, head: 1, leaf: 2, petal: 3, awn: 4 };
+// Past FAR ranges the canopy sheet is all anyone can see, so plants shrink away and stop being drawn.
+const FAR = 6.5, N = 32, LEVELS = 7, OFFSET = 8192, CAP = 4096, PART = { stem: 0, head: 1, leaf: 2, petal: 3, awn: 4 };
 
 function tileGeometry(crop, detail) {
   const cell = [], vtx = [], org = [], index = [], ribbons = crop.ribbons(detail);
@@ -41,14 +42,14 @@ function cropMaterial(crop, detail) {
 
     const ground = terrain(p).toVar(), dist = distance(U.eye, vec3(p.x, ground.add(0.5), p.y)).toVar();
     const fade = smoothstep(0.62, 0.96, dist.div(U.range.mul(exp2(tile.z)))).toVar();
-    const keep = min(mod(cell.x, 2).add(mod(cell.y, 2)), 1).mul(fade).oneMinus().toVar(), coarse = tile.z.add(fade).toVar();
+    const keep = min(mod(cell.x, 2).add(mod(cell.y, 2)), 1).mul(fade).oneMinus().mul(smoothstep(FAR * 0.55, FAR, dist.div(U.range)).oneMinus()).toVar(), coarse = tile.z.add(fade).toVar();
 
     const f = field(p).toVar(), pt = patches(p).toVar(), fl = fallen(f, h3.sub(0.5).mul(0.24), h4.mul(0.018)).toVar();
     const present = mix(tramline(fq), float(1), fl.mul(0.6)).mul(inField(fq)).toVar();
     const len = U.height.mul(h5.sub(0.5).mul(crop.vary * 1.4).add(1)).mul(cropTop(pt)).mul(present).mul(keep).toVar();
 
     // Standing: a natural lean, gusts, and each plant swaying at its own pace.
-    const gust = gustAt(p).toVar(), beat = sin(U.time.mul(h1.mul(1.7).add(2.6)).add(h2.mul(6.28))).mul(gust.mul(0.09).add(0.025));
+    const gust = gustAt(p, detail < 2).toVar(), beat = sin(U.time.mul(h1.mul(1.7).add(2.6)).add(h2.mul(6.28))).mul(gust.mul(0.09).add(0.025));
     const a0 = h2.mul(6.283), lean = vec2(cos(a0), sin(a0)).mul(h3.mul(0.2).add(0.03).mul(crop.nod ? 1 : 0.45)).toVar();
     lean.addAssign(U.windDir.mul(gust.mul(0.62).add(beat).add(0.05).mul(U.wind).mul(crop.sway)));
     const away = p.sub(U.walker.xy), near = length(away).add(0.001);  // the walker parts the crop
@@ -104,7 +105,7 @@ function cropMaterial(crop, detail) {
 
     const n0 = cross(A, T), face = normalize(n0.mul(sign(dot(n0, V).add(0.0001)))), round = leaf.mul(-0.55).add(0.8);
     const n = normalize(mix(face.add(A.mul(side).mul(round)), V.add(up.mul(0.9)), petal));
-    const y = at.y.sub(ground), sun = sunThrough(p, y.add(0.03)).mul(mix(float(1), smoothstep(0.05, 0.8, pile.mul(0.75).add(s.mul(0.25))).mul(0.8).add(0.2), ease));
+    const y = at.y.sub(ground), sun = sunThrough(p, y.add(0.03), cropTop(pt), detail).mul(mix(float(1), smoothstep(0.05, 0.8, pile.mul(0.75).add(s.mul(0.25))).mul(0.8).add(0.2), ease));
     const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)) });
     vCol.assign(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), pos.sub(U.eye), dist, pos.y));
     vAux.assign(vec4(side, part.sub(3.1).div(0.3), leaf.mul(smoothstep(3, 14, dist).oneMinus()), petal.mul(step(3.05, part))));
@@ -124,15 +125,18 @@ function cropMaterial(crop, detail) {
 }
 
 export class Crop extends THREE.Group {
-  constructor() { super(); this.cache = {}; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(); this.mat = new THREE.Matrix4(); this.stats = { plants: 0, triangles: 0 }; }
+  constructor() { super(); this.cache = {}; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(); this.mat = new THREE.Matrix4(); this.stats = { plants: 0, triangles: 0 }; this.near = 1; }
+  // Build a crop's meshes without showing them, so their shaders can be compiled ahead of time.
+  prepare(id, crop) {
+    return this.cache[id] ??= [0, 1, 2].map(d => { const mesh = new THREE.Mesh(tileGeometry(crop, d), cropMaterial(crop, d)); mesh.frustumCulled = false; return mesh; });
+  }
   use(id, crop) {
-    this.clear(); this.crop = crop;
-    this.meshes = this.cache[id] ??= [0, 1, 2].map(d => { const mesh = new THREE.Mesh(tileGeometry(crop, d), cropMaterial(crop, d)); mesh.frustumCulled = false; return mesh; });
+    this.clear(); this.crop = crop; this.meshes = this.prepare(id, crop);
     this.add(...this.meshes);
   }
   update(camera, system) {
     this.mat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.mat, system);
-    const counts = [0, 0, 0], range = U.range.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, reach = this.crop.reach;
+    const counts = [0, 0, 0], range = U.range.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, reach = this.crop.reach * this.near;
     const visit = (ix, iz, level) => {
       const step = 2 ** level, w = N * step * sx, d = N * step * sz, x = ix * sx, z = iz * sz;
       if (x > FIELD_HALF || z > FIELD_HALF || x + w < -FIELD_HALF || z + d < -FIELD_HALF) return;
@@ -140,6 +144,7 @@ export class Crop extends THREE.Group {
       this.ball.center.set(cx, y + tall / 2, cz); this.ball.radius = Math.hypot(w, d) / 2 + tall + step * Math.max(sx, sz);
       if (!this.frustum.intersectsSphere(this.ball)) return;
       const dx = Math.max(x - eu, 0, eu - x - w), dz = Math.max(z - ev, 0, ev - z - d), dist = Math.hypot(dx, Math.max(0, Math.abs(eye.y - y - 0.5) - slack), dz);
+      if (dist > range * FAR) return;
       if (level > 0 && dist < range * 2 ** (level - 1)) { const h = N * step / 2; visit(ix, iz, level - 1); visit(ix + h, iz, level - 1); visit(ix, iz + h, level - 1); visit(ix + h, iz + h, level - 1); return; }
       const detail = level === 0 && dist < 5.5 * reach ? 0 : level < 3 && dist < 25 * reach ? 1 : 2;
       if (counts[detail] < CAP) this.meshes[detail].geometry.attributes.tile.array.set([ix, iz, level, 0], counts[detail]++ * 4);

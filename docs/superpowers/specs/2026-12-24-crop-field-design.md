@@ -1,6 +1,6 @@
 # I Want to Believe: crop circle field explorer
 
-Status: engine-first order agreed with the owner on 2026-12-24; the look has been through two rounds; the 250 m formation is next. The [call] items are still open to change.
+Status: engine-first order agreed with the owner on 2026-12-24; three rounds are built, including a 250 m formation; the owner's reaction to round 3 is next. The [call] items are still open to change.
 
 Items marked **[call]** are Claude's proposals. Everything under "What was asked for" came from the owner.
 
@@ -170,7 +170,15 @@ What round 2 settled:
 - Light loses each colour at its own rate as it passes through standing crop. Shade between plants is worked out from the field map (depth in the crop, distance to the nearest edge), not from a screen pass.
 - Sky, sunlight colour, ambient light and haze all come from one small scattering table, rebuilt when the sun moves.
 - Any noise layer that tiles within a few metres shows as a pattern from the air. Mix two turned, unequal scales.
-- Draw front to back. When a machine is too slow, drop density to 70% and then sharpness; thinner than that looks bad.
+- Draw front to back.
+
+What round 3 settled:
+- The test formation, "Galaxy", has 409 circles in six arms, 244 m across. Its layout is invented at Milk Hill's scale; it is not a reconstruction.
+- The field map is 2048 x 2048 and covers 64 m or 256 m, so a texel is 3 cm or 12.5 cm. Each formation has its own texture and changing formation only swaps which one is read.
+- Beyond a set distance no plants are drawn, only the canopy sheet, so the 250 m view is cheaper than the 30 m one.
+- Most of the visible lag was stutter, not drawing cost: compiling a crop's shaders, filling the map and rebuilding the sky. The first two now happen in small steps after the page opens, and sunlight through the air is tabulated once.
+- Quality follows the GPU's own timing. WebGL2 has none, so there it follows missed frames and backs off longer after each drop.
+- Three.js 0.187 can leave a render target set after `compileAsync`; the frame loop resets it.
 
 Original order, still valid from step 2:
 

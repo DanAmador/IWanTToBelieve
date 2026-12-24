@@ -36,10 +36,11 @@ export function createGround() {
     const lay = normalize(f.xy).toVar(), fine = float(0).toVar();
     for (let i = -3; i <= 3; i++) fine.addAssign(speck(p.add(lay.mul(i * 0.05)), 0.032).x);  // smear grain along the lay
     const streak = smoothstep(0.3, 0.7, fine.div(7)), crumb = speck(p, 0.09).y.mul(0.5).add(fbmMip(p, 3.1).x.mul(0.5)).toVar();
-    const sun = sunThrough(p, float(0.03)).toVar(), sky = skySeen(f, float(0.02), ease, streak).toVar();
+    const sun = sunThrough(p, float(0.03), cropTop(pt), 1).toVar(), sky = skySeen(f, float(0.02), ease, streak).toVar();
     const earth = lightPlant({ albedo: U.soil.mul(crumb.mul(0.9).add(0.45)), T: vec3(0.6, 0, 0.8), n: up, V, sun, sky, leafy: float(1), gloss: float(0) });
     const T = normalize(vec3(lay.x, 0.1, lay.y));
-    const mat = lightPlant({ albedo: U.laid.mul(streak.mul(0.8).add(0.32)).mul(pt.y.mul(0.5).add(0.76)), T, n: up, V, sun, sky, leafy: float(0.35), gloss: float(1) });
+    const mat = lightPlant({ albedo: U.laid.mul(streak.mul(0.8).add(0.32)).mul(pt.y.mul(0.5).add(0.76)), T, n: up, V, sun, sky, leafy: float(0.35), gloss: float(1) }).toVar();
+    mat.mulAssign(smoothstep(50, 200, dist).mul(0.6).add(1));  // laid stems glint together when seen from far off
     const crop = mix(earth, mix(earth, mat, ease), mix(tramline(q), float(1), ease.mul(0.6)));
 
     // Neighbouring land: each plot has its own crop, rows running its own way, and ground that varies within it.
@@ -78,10 +79,11 @@ export function createCanopy() {
     // Two turned, unequal scales, because one tile this small would show as a grid of dots.
     const turned = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)));
     const b1 = fbmMip(p, 8.3).add(fbmMip(turned, 13.7)).mul(0.5).sub(0.5).mul(1.4).add(0.5).toVar(), b2 = fbmMip(turned, 47), g = speck(p, 0.11);
-    const tilt = b1.xy.sub(0.5).mul(2.2).add(b2.xy.sub(0.5).mul(1.2)).add(g.xy.sub(0.5).mul(1.1)).mul(U.rough).mul(0.8);
+    const calm = smoothstep(70, 260, dist).mul(-0.72).add(1).toVar();  // from high up, clumps even out into a smooth sheet
+    const tilt = b1.xy.sub(0.5).mul(2.2).add(b2.xy.sub(0.5).mul(1.2)).add(g.xy.sub(0.5).mul(1.1)).mul(U.rough).mul(0.8).mul(calm);
     const lean = U.windDir.mul(U.wind).mul(gustAt(p)).mul(0.55);
     const seen = smoothstep(0.12, 0.45, U.pixel.mul(dist).div(U.rowGap).div(max(V.y, 0.04))).oneMinus(), row = cos(q.x.div(U.rowGap).mul(6.2832)).mul(0.5).add(0.5);
-    const hollow = b1.z.mul(0.5).add(g.z.mul(0.3)).add(b2.z.mul(0.2)).add(row.sub(0.5).mul(U.rowDepth).mul(seen)), open = smoothstep(0.24, 0.72, hollow);
+    const hollow = b1.z.mul(0.5).add(g.z.mul(0.3)).add(b2.z.mul(0.2)).add(row.sub(0.5).mul(U.rowDepth).mul(seen)), open = mix(float(0.62), smoothstep(0.24, 0.72, hollow), calm);
     const unripe = smoothstep(0.42, 0.74, pt.x.mul(0.75).add(pt.z.mul(0.25))).mul(U.patchy);
     const albedo = mix(mix(U.leaf, U.stem, 0.4), mix(U.canopy, U.green, unripe.mul(0.7)), open.mul(0.75).add(0.25)).mul(pt.y.mul(0.5).add(0.76));
     const T = normalize(vec3(tilt.x.add(lean.x), 1, tilt.y.add(lean.y))), n = normalize(vec3(tilt.x, 0.9, tilt.y).add(V.mul(0.35)));

@@ -33,22 +33,26 @@ export function schedule(parts) {
   let end = 0;
   const timed = parts.map(p => {
     if (p.action === 'stand') return { ...p, t0: 0, t1: 0 };
-    const start = p.with ? Math.max(0, end - p.with * p.seconds) : end;
+    const start = p.start !== undefined ? p.start : p.with ? Math.max(0, end - p.with * p.seconds) : end;
     end = Math.max(end, start + p.seconds);
     return { ...p, t0: start, t1: start + p.seconds };
   });
   return timed.map(p => ({ ...p, t0: p.t0 / (end || 1), t1: p.t1 / (end || 1) }));
 }
 
-export function bakeField(parts, { size, res }) {
+// Run a paused job to the end now.
+export const finish = steps => { let r; do r = steps.next(); while (!r.done); return r.value; };
+export const bakeField = (parts, grid) => finish(bakeSteps(parts, grid));
+// The same work in small steps, so it can be spread over many frames.
+export function* bakeSteps(parts, { size, res }) {
   const out = new Float32Array(res * res * 4);
-  for (let i = 0; i < out.length; i += 4) { out[i] = 1; out[i + 2] = 1; out[i + 3] = -8; }
+  for (let i = 0; i < out.length; i += 4) { out[i] = 1; out[i + 2] = 1; out[i + 3] = -8; if (i % 1048576 === 0) yield; }
   const texel = size / res, margin = 3;
   for (const p of schedule(parts)) {
     const s = shapes[p.shape](p), [cx, cz] = p.at ?? [0, 0], R = s.r + margin;
     const lo = v => clamp(Math.floor((v - R + size / 2) / texel), 0, res - 1);
     const hi = v => clamp(Math.ceil((v + R + size / 2) / texel), 0, res - 1);
-    for (let j = lo(cz); j <= hi(cz); j++) for (let i = lo(cx); i <= hi(cx); i++) {
+    for (let j = lo(cz); j <= hi(cz); j++) { if (j % 24 === 0) yield; for (let i = lo(cx); i <= hi(cx); i++) {
       const x = (i + 0.5) * texel - size / 2 - cx, z = (j + 0.5) * texel - size / 2 - cz;
       const k = (j * res + i) * 4, q = s.at(x, z), cur = out[k + 3];
       if (p.action === 'stand') { out[k + 3] = Math.min(cur, -q.sd); continue; }
@@ -57,7 +61,7 @@ export function bakeField(parts, { size, res }) {
       const wins = q.sd > 0 ? (cur <= 0 || t < out[k + 2]) : (cur <= 0 && q.sd > cur);
       if (wins) { const d = layDirection(p.lay, q.ang); out[k] = d[0]; out[k + 1] = d[1]; out[k + 2] = t; }
       out[k + 3] = Math.max(cur, q.sd);
-    }
+    } }
   }
   return out;
 }
@@ -67,10 +71,27 @@ export function sampleField(data, { size, res }, x, z) {
   return Array.from(data.subarray((j * res + i) * 4, (j * res + i) * 4 + 4));
 }
 
-// Test formation: a quintuplet, the classic large circle with a ring and four satellites sitting on it.
+// A quintuplet: the classic large circle with a ring and four satellites sitting on it.
 const satellite = (deg, turn) => ({ shape: 'circle', radius: 3.4, at: [20.4 * Math.cos(deg * TAU / 360), 20.4 * Math.sin(deg * TAU / 360)], seconds: 3, with: 0.45, lay: { type: 'swirl', turn, out: 18 } });
-export const TEST_CIRCLE = [
+export const QUINTUPLET = [
   { shape: 'circle', radius: 13, seconds: 11, lay: { type: 'swirl', turn: 1, out: 24 } },
   { shape: 'ring', radius: 20.4, width: 1.2, seconds: 7, from: 200, lay: { type: 'swirl', turn: -1, out: 0 } },
   satellite(20, 1), satellite(110, -1), satellite(200, 1), satellite(290, -1),
 ];
+
+// A stand-in at the scale of Milk Hill 2001: six arms, 409 circles, 244 m across. The layout is invented, not measured.
+export function galaxy() {
+  const parts = [{ shape: 'circle', radius: 9.5, seconds: 5, start: 0, lay: { type: 'swirl', turn: 1, out: 20 } }], flanks = [2, 4, 4, 4, 6, 6, 6, 6, 6, 4, 4, 2, 1];
+  const spine = (k, arm) => { const r = 17.5 + 102.5 * k / 12, a = arm * TAU / 6 + 1.85 * (k / 12) ** 0.85; return [r * Math.cos(a), r * Math.sin(a)]; };
+  for (let arm = 0; arm < 6; arm++) flanks.forEach((n, k) => {
+    const at = spine(k, arm), a = spine(k - 0.01 > 0 ? k - 0.01 : 0, arm), b = spine(k + 0.01, arm), len = Math.hypot(b[0] - a[0], b[1] - a[1]), side = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+    const R = 1.7 + 4.1 * Math.sin(Math.PI * (k + 0.8) / 13.6) ** 1.1, start = 3 + k * 2.3, circle = (radius, at, start, turn) => parts.push({ shape: 'circle', radius, at, start, seconds: 0.7 + radius * 0.45, lay: { type: 'swirl', turn, out: 16 } });
+    circle(R, at, start, k % 2 ? -1 : 1);
+    for (const s of n === 1 ? [1] : [1, -1]) for (let i = 0, d = R; i < Math.ceil(n / 2); i++) { const r = R * [0.42, 0.24, 0.14][i]; d += r + 0.55; circle(r, [at[0] + side[0] * d * s, at[1] + side[1] * d * s], start + 1.6 + i * 0.7, s); d += r; }
+  });
+  return parts;
+}
+export const FORMATIONS = {
+  quintuplet: { name: 'Five circles', size: 64, seconds: 24, parts: () => QUINTUPLET, plan: 50, air: { yaw: 1.3, pitch: 0.3, dist: 62, x: 0, z: 0 }, walk: { x: 21.5, z: 10, yaw: 1.2, pitch: -0.13 } },
+  galaxy: { name: 'Galaxy', size: 256, seconds: 40, parts: galaxy, plan: 252, air: { yaw: 2.75, pitch: 0.66, dist: 262, x: 0, z: 0 }, walk: { x: 8, z: -5, yaw: 1.9, pitch: -0.1 } },
+};

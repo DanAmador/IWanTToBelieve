@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>I want to believe</title>
-<meta name="claude:search" content="A real-time 3D crop circle you can fly over or walk through, in wheat, barley, rapeseed, maize or meadow. Watch the crop being laid down with a dial, move the sun from dawn to moonlight, and change the wind. An interactive graphics prototype, a crop circle viewer or procedural vegetation demo.">
+<meta name="claude:search" content="Real-time 3D crop circles, from a five-circle design to a 244 m galaxy of 409 circles, that you can fly over or walk through, in wheat, barley, rapeseed, maize or meadow. Watch the crop being laid down with a dial, move the sun from dawn to moonlight, and change the wind. An interactive graphics prototype, a crop circle viewer or procedural vegetation demo.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@400;500;600&family=Almendra:wght@700&display=swap">
 <style>
@@ -31,6 +31,10 @@ nav button[aria-pressed=true]::after,nav button[aria-expanded=true]::after{trans
 nav i{width:1px;margin:13px 7px;background:#fdf6e459}
 #deck{position:fixed;left:28px;right:28px;bottom:20px;display:grid;grid-template-columns:216px minmax(0,1fr) 216px;align-items:end;gap:20px;pointer-events:none}
 #deck>*{pointer-events:auto}
+#shapes{display:flex;gap:16px;margin-bottom:8px;white-space:nowrap}
+#shapes button{min-height:36px;font-size:16px;opacity:.82}
+#shapes button:hover,#shapes button[aria-pressed=true]{opacity:1}
+#shapes button[aria-pressed=true]{color:var(--gold)}
 #dial{position:relative;width:160px;height:160px;touch-action:none;cursor:pointer}
 #plan{position:absolute;inset:17px;width:126px;height:126px;border-radius:50%}
 #dial svg{position:absolute;inset:0}
@@ -87,7 +91,7 @@ h1{left:16px;top:14px;font-size:28px}nav{left:6px;right:6px;top:48px;gap:0}nav b
 @media(max-height:560px){
 h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{padding:0 8px;font-size:15px}nav button::after{left:8px;right:8px}nav i{margin:13px 3px}
 #deck{left:12px;right:12px;bottom:8px;grid-template-columns:84px minmax(0,1fr) 108px;gap:0 10px}#crops{grid-column:auto;grid-row:auto;flex-wrap:wrap;gap:0 12px}#crops canvas{display:none}#crops button{width:auto;max-width:none;min-height:32px;padding:0;font-size:15px;align-content:center}#crops button[aria-pressed=true]{transform:none}
-#dial,#dial svg{width:84px;height:84px}#plan{inset:9px;width:66px;height:66px}#play{width:36px;height:36px;margin:-18px}#light{padding-right:0}#sun{width:108px;height:64px}#time{font-size:22px}#breeze{display:none}
+#shapes{gap:10px;margin:0}#shapes button{font-size:14px;min-height:30px}#dial,#dial svg{width:84px;height:84px}#plan{inset:9px;width:66px;height:66px}#play{width:36px;height:36px;margin:-18px}#light{padding-right:0}#sun{width:108px;height:64px}#time{font-size:22px}#breeze{display:none}
 #shade-low{height:130px}#shade-top{height:70px}#stick{bottom:108px;left:14px;width:84px;height:84px}#panel{top:46px;max-height:calc(100% - 56px)}}
 @media(max-height:560px) and (max-width:560px){h1{display:none}nav{left:4px;right:auto}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -101,7 +105,7 @@ h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{pa
 <div id="stick" class="ui" aria-hidden="true"><i></i></div>
 <section id="panel" aria-label="Tune the look" hidden><header><h2>Tune this crop</h2><button id="shut">Close</button></header><div id="sliders"></div><div id="colours"></div><div class="act"><button id="copy">Copy my settings</button><button id="reset">Reset</button></div><textarea id="settings" aria-label="Settings to copy" readonly hidden></textarea><p id="stats"></p></section>
 <div id="deck" class="ui">
-<div id="dial" aria-label="How much of the formation has formed"><canvas id="plan" aria-hidden="true"></canvas><svg viewBox="0 0 160 160" aria-hidden="true"><circle id="track" cx="80" cy="80" r="72"/><circle id="arc" cx="80" cy="80" r="72"/><circle id="knob" cx="80" cy="8" r="7"/></svg><button id="play" aria-label="Watch it form"></button></div>
+<div id="forming"><div id="shapes" role="group" aria-label="Formation"></div><div id="dial" aria-label="How much of the formation has formed"><canvas id="plan" aria-hidden="true"></canvas><svg viewBox="0 0 160 160" aria-hidden="true"><circle id="track" cx="80" cy="80" r="72"/><circle id="arc" cx="80" cy="80" r="72"/><circle id="knob" cx="80" cy="8" r="7"/></svg><button id="play" aria-label="Watch it form"></button></div></div>
 <div id="crops" role="group" aria-label="Crop"></div>
 <div id="light"><svg id="sun" viewBox="0 0 216 128" aria-label="Time of day"><path id="path" d="M24 98A80 80 0 0 1 184 98"/><path id="below" d="M184 98A80 80 0 0 1 168.7 145" /><line id="horizon" x1="4" y1="98" x2="204" y2="98"/><text id="time" x="104" y="84"></text><circle id="disc" r="10"/></svg><label id="breeze" for="wind">Wind<input type="range" id="wind" min="0" max="1.2" step="0.01"></label></div>
 </div>

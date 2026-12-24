@@ -32,7 +32,7 @@ function slider(el, { read, step, min, max, get, set, text }) {
   return () => { el.setAttribute('aria-valuenow', get().toFixed(3)); el.setAttribute('aria-valuetext', text()); };
 }
 
-export function createUI({ crops, plan, state, on }) {
+export function createUI({ crops, formations, plan, state, on }) {
   // ---- The dial: a plan of the formation, filled in as it forms, with the scrubber round the outside.
   const face = $('plan'), n = plan.n, ctx = face.getContext('2d'), img = ctx.createImageData(n, n); face.width = face.height = n;
   let drawn = -1;
@@ -62,6 +62,9 @@ export function createUI({ crops, plan, state, on }) {
   $('crops').innerHTML = Object.entries(crops).map(([id, c]) => `<button data-crop="${id}" aria-pressed="false"><canvas aria-hidden="true"></canvas><span>${c.name}</span></button>`).join('');
   for (const b of $('crops').children) { drawPlant(b.firstElementChild, crops[b.dataset.crop], FRAMES[b.dataset.crop]); b.onclick = () => on.crop(b.dataset.crop); }
 
+  $('shapes').innerHTML = Object.entries(formations).map(([id, f]) => `<button data-shape="${id}" aria-pressed="false">${f.name}</button>`).join('');
+  for (const b of $('shapes').children) b.onclick = () => on.shape(b.dataset.shape);
+
   // ---- Views and tuning
   $('air').onclick = () => on.mode('air'); $('walk').onclick = () => on.mode('walk'); $('map').onclick = () => on.map();
   const panel = open => { $('panel').hidden = !open; $('tune').setAttribute('aria-expanded', open); };
@@ -81,6 +84,7 @@ export function createUI({ crops, plan, state, on }) {
   for (const t of ['pointermove', 'pointerdown', 'keydown', 'focusin', 'wheel']) addEventListener(t, wake, { passive: true });
 
   return {
+    redraw() { drawn = -1; },
     stats: t => { $('stats').textContent = t; },
     tick(dt) { idle += dt; if (idle > 15 && $('panel').hidden && !document.activeElement?.matches(':focus-visible')) document.body.classList.add('quiet'); },
     values(v) { for (const [k] of [...TUNE, ...COLOURS]) $('t-' + k).value = v[k]; },
@@ -95,7 +99,8 @@ export function createUI({ crops, plan, state, on }) {
       const [x, y] = place(state.sun); $('disc').setAttribute('cx', x); $('disc').setAttribute('cy', y); $('disc').dataset.night = state.sun > 1.08;
       $('time').textContent = TIMES.find(([t]) => state.sun <= t)[1]; if (document.activeElement !== $('wind')) $('wind').value = state.wind;
       dialSync(); sunSync();
-      for (const b of $('crops').children) b.setAttribute('aria-pressed', b.dataset.crop === state.crop);
+      for (const b of $('crops').children) b.setAttribute('aria-pressed', b.dataset.crop === (state.next ?? state.crop));
+      for (const b of $('shapes').children) b.setAttribute('aria-pressed', b.dataset.shape === state.shape);
       $('air').setAttribute('aria-pressed', state.mode === 'air'); $('walk').setAttribute('aria-pressed', state.mode === 'walk'); $('map').setAttribute('aria-pressed', state.map); document.body.dataset.mode = state.mode;
     },
   };

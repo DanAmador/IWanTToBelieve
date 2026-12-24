@@ -17,6 +17,14 @@ function sunlight(h, mu, out) { // transmittance from height h towards the sun
   return out;
 }
 
+const LH = 48, LM = 160, table = new Float32Array(LH * LM * 3), muOf = i => { const v = i / (LM - 1) * 2 - 1; return v * Math.abs(v); };
+for (let h = 0, c = [0, 0, 0]; h < LH; h++) for (let m = 0; m < LM; m++) { sunlight((h / (LH - 1)) ** 2 * 80, muOf(m), c); table.set(c, (h * LM + m) * 3); }
+function lookup(h, mu, out) {
+  const y = Math.min(Math.sqrt(Math.max(h, 0) / 80), 1) * (LH - 1), x = (Math.sign(mu) * Math.sqrt(Math.abs(mu)) + 1) / 2 * (LM - 1), j = Math.min(y | 0, LH - 2), i = Math.min(x | 0, LM - 2), v = y - j, u = x - i, a = (j * LM + i) * 3, b = a + LM * 3;
+  for (let k = 0; k < 3; k++) out[k] = (table[a + k] * (1 - u) + table[a + 3 + k] * u) * (1 - v) + (table[b + k] * (1 - u) + table[b + 3 + k] * u) * v;
+  return out;
+}
+
 const T = [0, 0, 0], rgb = [0, 0, 0];
 function skyRay(dy, cosAz, sy) {
   const sf = Math.sqrt(1 - sy * sy), df = Math.sqrt(1 - dy * dy), nu = dy * sy + df * sf * cosAz, len = Math.min(toTop(0.1, dy), 400), n = 14, g = 0.78;
@@ -25,7 +33,7 @@ function skyRay(dy, cosAz, sy) {
   for (let i = 0; i < n; i++) {
     const a = i / n, c = (i + 1) / n, t = len * (a * a + c * c) / 2, dt = len * (c * c - a * a), r0 = RG + 0.1, r = Math.sqrt(r0 * r0 + t * t + 2 * r0 * t * dy), h = r - RG;
     const dr = Math.exp(-h / 8) * dt, dm = Math.exp(-h / 1.2) * dt; R += dr; M += dm;
-    sunlight(h, Math.max(-1, Math.min(1, (r0 * sy + t * nu) / r)), T);
+    lookup(h, Math.max(-1, Math.min(1, (r0 * sy + t * nu) / r)), T);
     for (let k = 0; k < 3; k++) {
       const out = Math.exp(-(BR[k] * (R - dr / 2) + BM * 1.1 * (M - dm / 2)));
       rgb[k] += out * (T[k] * (BR[k] * dr * pr + BM * dm * pm) + (0.045 * T[k] + 0.004 * Math.exp(-Math.abs(sy) * 9)) * (BR[k] * dr + BM * dm)); // last part: light scattered twice or more

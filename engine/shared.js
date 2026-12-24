@@ -2,10 +2,10 @@
 import * as THREE from 'three';
 import { Fn, uniform, texture, vec2, vec3, vec4, float, uint, hash, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, acos, floor, step } from 'three/tsl';
 
-export const FIELD_SIZE = 64, FIELD_RES = 1024, FIELD_HALF = 200, TURN = 0.35;
+export const FIELD_RES = 2048, FIELD_HALF = 200, TURN = 0.35;
 const col = c => uniform(new THREE.Color(c)), v3 = (...a) => uniform(new THREE.Vector3(...a));
 export const U = {
-  progress: uniform(1), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
+  progress: uniform(1), fieldSize: uniform(64), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
   // The crop, set from crops.js
   height: uniform(0.9), stem: col('#a88a4a'), head: col('#c08a3a'), leaf: col('#a08a4c'), petal: col('#f0c810'), laid: col('#cfae6c'),
   green: col('#8a9a3c'), canopy: col('#b4823a'), patchy: uniform(0.6), sigma: v3(1.1, 1.7, 2.9), through: col('#ffc060'), rowGap: uniform(0.125), rowDepth: uniform(0.1), rough: uniform(1),
@@ -55,10 +55,18 @@ export const fbmMip = (p, metres) => texture(cloudTex, p.div(metres));          
 export const speck = (p, metres) => texture(whiteTex, p.div(metres * 256));     // `metres` per grain
 
 // ---- The formation -----------------------------------------------------------------------------
-export const fieldTex = new THREE.DataTexture(new Uint16Array(FIELD_RES * FIELD_RES * 4), FIELD_RES, FIELD_RES, THREE.RGBAFormat, THREE.HalfFloatType);
-fieldTex.magFilter = fieldTex.minFilter = THREE.LinearFilter;
-export function setField(f32) { const d = fieldTex.image.data; for (let i = 0; i < d.length; i++) d[i] = THREE.DataUtils.toHalfFloat(f32[i]); fieldTex.needsUpdate = true; }
-export const field = p => texture(fieldTex, p.div(FIELD_SIZE).add(0.5)).level(0);
+// One texture per formation, all kept on the GPU, so changing formation only changes which one is read.
+export function* halfSteps(f32, res) {
+  const d = new Uint16Array(f32.length), half = THREE.DataUtils.toHalfFloat, one = half(1), far = half(-8);
+  for (let i = 0; i < d.length; i += 4) {
+    if (i % 262144 === 0) yield;
+    if (f32[i + 3] === -8) { d[i] = d[i + 2] = one; d[i + 3] = far; } else for (let c = 0; c < 4; c++) d[i + c] = half(f32[i + c]);
+  }
+  const t = new THREE.DataTexture(d, res, res, THREE.RGBAFormat, THREE.HalfFloatType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+}
+const fieldNode = texture(new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType));
+export function setField(tex, size) { fieldNode.value = tex; U.fieldSize.value = size; }
+export const field = p => fieldNode.sample(p.div(U.fieldSize).add(0.5)).level(0);
 const reached = (f, late) => { const t = f.z.mul(0.93).add(0.012).add(late); return smoothstep(t, t.add(0.05), U.progress); };
 // How far down the crop is at this point now. Purely a function of progress, so scrubbing is exact.
 export const fallen = (f, edge, late) => reached(f, late).mul(smoothstep(-0.04, 0.04, f.w.add(edge)));
@@ -88,13 +96,14 @@ export const inField = q => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs
 // Slow variation across the field: x is soil (height and ripeness), y is finer clumping, z and w are spare.
 export const patches = p => fbm(p, 104);
 export const cropTop = pt => pt.x.sub(0.5).mul(0.42).add(pt.y.sub(0.5).mul(0.3)).add(1);
-const canopyAt = p => { const f = field(p), q = toField(p); return fallen(f, float(0), float(0)).mul(0.9).oneMinus().mul(tramline(q)).mul(inField(q)).mul(cropTop(patches(p))).mul(U.height); };
+const canopyAt = (p, top) => { const f = field(p), q = toField(p); return fallen(f, float(0), float(0)).mul(0.9).oneMinus().mul(tramline(q)).mul(inField(q)).mul(top).mul(U.height); };
 
 // Gusts: long warped fronts moving downwind with smaller eddies riding on them. Returns 0..about 1.
-export const gustAt = p => {
+export const gustAt = (p, eddies = true) => {
   const w = U.windDir, a = dot(p, w), b = p.y.mul(w.x).sub(p.x.mul(w.y)), t = U.time;
   const warp = fbm(p.sub(w.mul(t.mul(1.2))), 210).zw.sub(0.5);
   const front = fbm(vec2(a.sub(t.mul(5.5)), b.mul(0.55)).add(warp.mul(58)), 190).x;
+  if (!eddies) return smoothstep(0.36, 0.8, front).mul(0.72).add(0.12);
   const eddy = fbm(p.sub(w.mul(t.mul(3.4))).add(warp.mul(21)), 47).y;
   return smoothstep(0.36, 0.8, front).mul(0.72).add(smoothstep(0.35, 0.85, eddy).mul(0.42));
 };
@@ -104,15 +113,17 @@ export const cloudShade = p => smoothstep(0.5, 0.66, fbm(p.add(vec2(U.time.mul(5
 
 // Sunlight after passing through the crop between here and the sun. Each colour fades at its own rate, which is what
 // turns light gold (or green) inside the stand: the cheap form of light scattering through leaves.
-export const sunThrough = Fn(([p, y]) => {
+// `top` is the crop's relative height here, and `detail` 0..2 is how many looks are worth taking.
+const LOOKS = [[[0.03, 0.07], [0.12, 0.12], [0.28, 0.2], [0.52, 0.27], [0.83, 0.34]], [[0.07, 0.17], [0.3, 0.33], [0.72, 0.5]], [[0.16, 0.38], [0.62, 0.62]]];
+export const sunThrough = (p, y, top, detail = 0) => {
   const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat), dir = U.sunDir.xz.div(flat);
   const reach = clamp(U.height.mul(1.25).sub(y).div(rise), 0.02, 12).toVar(), depth = float(0).toVar();
-  for (const [s, w] of [[0.03, 0.07], [0.12, 0.12], [0.28, 0.2], [0.52, 0.27], [0.83, 0.34]]) {
+  for (const [s, w] of LOOKS[detail]) {
     const d = reach.mul(s);
-    depth.addAssign(smoothstep(-0.1, 0.14, canopyAt(p.add(dir.mul(d))).sub(y.add(d.mul(rise)))).mul(w));
+    depth.addAssign(smoothstep(-0.1, 0.14, canopyAt(p.add(dir.mul(d)), top).sub(y.add(d.mul(rise)))).mul(w));
   }
   return exp(U.sigma.mul(depth.mul(reach).mul(sqrt(rise.mul(rise).add(1))).negate())).mul(cloudShade(p));
-});
+};
 
 // How much sky a point sees. Standing crop darkens with depth, but light leaks in sideways from any cut edge, and
 // laid crop darkens at the foot of the wall. The field map stores distance to every edge, so this needs no screen pass.

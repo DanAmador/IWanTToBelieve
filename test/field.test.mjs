@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bakeField, sampleField, TEST_CIRCLE } from '../engine/field.js';
+import { bakeField, sampleField, galaxy, FORMATIONS } from '../engine/field.js';
 const o = { size: 64, res: 512 }, near = (a, b, e = 0.03) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
 const swirl = { type: 'swirl', turn: 1, out: 0 }, fixed = angle => ({ type: 'fixed', angle });
 
@@ -23,7 +23,15 @@ test('overlap: whichever reaches the point first keeps its lay', () => {
     { shape: 'circle', radius: 8, at: [4, 0], seconds: 1, lay: fixed(90) }], o);
   near(sampleField(d, o, 2, 0)[0], 1); near(sampleField(d, o, 10, 0)[1], 1);
 });
-test('test circle stays within 0..1 time and has unit directions', () => {
-  const d = bakeField(TEST_CIRCLE, o);
+test('every formation stays within 0..1 time, has unit directions and leaves the map edge standing', () => {
+  for (const f of Object.values(FORMATIONS)) {
+  const g = { size: f.size, res: 512 }, d = bakeField(f.parts(), g);
+  for (let k = 0; k < 512; k++) for (const e of [k, k * 512, k * 512 + 511, 511 * 512 + k]) assert.ok(d[e * 4 + 3] < 0);
   for (let i = 0; i < d.length; i += 4) { assert.ok(d[i + 2] >= 0 && d[i + 2] <= 1); near(Math.hypot(d[i], d[i + 1]), 1, 1e-4); }
+  }
+});
+test('galaxy: 409 circles, 244 m across, none touching', () => {
+  const c = galaxy(); assert.equal(c.length, 409);
+  near(2 * Math.max(...c.map(p => Math.hypot(...(p.at ?? [0, 0])) + p.radius)), 244, 4);
+  c.forEach((a, i) => c.slice(i + 1).forEach(b => { const [x, z] = a.at ?? [0, 0]; assert.ok(Math.hypot(x - b.at[0], z - b.at[1]) - a.radius - b.radius > 0.25, `circles ${i} and ${c.indexOf(b)}`); }));
 });

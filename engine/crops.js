@@ -34,7 +34,7 @@ export const CROPS = {
   },
   rapeseed: {
     name: 'Rapeseed', spacing: [0.115, 0.115], height: 1.3, vary: 0.22, jitter: 1, sway: 0.6, nod: 0, reach: 1.5, exposure: 0.74,
-    stem: '#6f8a3a', head: '#8aa040', leaf: '#4f7338', petal: '#e6c20a', laid: '#a3ab62', green: '#a8b53a', through: '#dfe68a', sigma: [2.0, 1.6, 2.8], patchy: 0.45, rowGap: 0.25, rowDepth: 0.05, rough: 1.5, shine: 0.35, canopy: '#d2b010',
+    stem: '#6f8a3a', head: '#8aa040', leaf: '#4f7338', petal: '#e6c20a', laid: '#a3ab62', green: '#a8b53a', through: '#dfe68a', sigma: [2.0, 1.6, 2.8], patchy: 0.45, rowGap: 0.25, rowDepth: 0.05, rough: 1.5, shine: 0.35, canopy: '#ffd914',
     ribbons: d => {
       const arms = [[0.5, 20, 0.46], [0.57, 160, 0.4], [0.63, 275, 0.35], [0.7, 85, 0.28], [0.77, 215, 0.2]];
       if (d === 2) return [line('stem', [[0, 0.004], [0.7, 0.005]]), ...spray(4, (i, t) => line('petal', [[0.55, 0.018, 0.55], [0.55, 0.024, 0.8], [0.55, 0.012, 1]], { len: 0.46 - t * 0.12, el: 62, az: i * 137 })), line('petal', [[0.84, 0.014], [0.93, 0.024], [1, 0.012]])];
