@@ -15,6 +15,8 @@
     "plan": "esbuild tools/plan.ts --bundle --platform=node --format=esm --outfile=.cache/plan.mjs --log-level=warning && node .cache/plan.mjs"
   },
   "dependencies": {
+    "@fontsource/almendra": "5.3.1",
+    "@fontsource/cabin": "5.3.1",
     "three": "0.187.0"
   },
   "devDependencies": {

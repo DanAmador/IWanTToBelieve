@@ -2,10 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>I want to believe</title>
+<title>I want to believe: real crop circles in 3D</title>
+<meta name="description" content="Real crop circles rebuilt in 3D, from the Milk Hill galaxy to the Stonehenge Julia set. Fly over them, walk through the crop and watch each one form.">
+<link rel="canonical" href="https://believe.drevolan.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://believe.drevolan.com/">
+<meta property="og:title" content="I want to believe">
+<meta property="og:description" content="Real crop circles rebuilt in 3D, from the Milk Hill galaxy to the Stonehenge Julia set. Fly over them, walk through the crop and watch each one form.">
+<meta property="og:image" content="https://believe.drevolan.com/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A crop circle in a wheat field, seen from the air">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="claude:search" content="Real crop circles rebuilt in 3D, among them the Milk Hill galaxy of 409 circles, the Stonehenge Julia set and the Barbury Castle pi, that you can fly over or walk through in the crop they were found in. Watch the crop being laid down with a dial, move the sun from dawn to moonlight, and change the wind. An interactive graphics prototype, a crop circle viewer or procedural vegetation demo.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@400;500;600&family=Almendra:wght@700&display=swap">
+<link rel="stylesheet" href="./engine/fonts.css">
 <style>
 :root{--ink:#fdf6e4;--gold:#f3cf7a;--dark:#15120b}
 *{box-sizing:border-box;min-width:0}
@@ -14,6 +25,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--dark);color:var(
 #view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #view:active{cursor:grabbing}
 #loading{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:32px;background:var(--dark);font:700 28px Almendra,Cabin,serif;transition:opacity .8s}
+#loading p{max-width:34em;margin:14px auto 0;font:400 16px/1.5 Cabin,"Gill Sans",system-ui,sans-serif}
 #loading.done{opacity:0;pointer-events:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
 :focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:6px}
@@ -126,7 +138,7 @@ h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{pa
 <div id="crops" role="group" aria-label="Crop"></div>
 <div id="light"><svg id="sun" viewBox="0 0 216 128" aria-label="Time of day"><path id="path" d="M24 98A80 80 0 0 1 184 98"/><path id="below" d="M184 98A80 80 0 0 1 168.7 145" /><line id="horizon" x1="4" y1="98" x2="204" y2="98"/><text id="time" x="104" y="84"></text><circle id="disc" r="10"/></svg><label id="breeze" for="wind">Wind<input type="range" id="wind" min="0" max="1.2" step="0.01"></label></div>
 </div>
-<div id="loading" role="status">Growing the field</div>
+<div id="loading"><span role="status">Growing the field</span><p>Real crop circles rebuilt in 3D, from the Milk Hill galaxy to the Stonehenge Julia set. Fly over them, walk through the crop and watch each one form.</p></div>
 <script type="module" src="./engine/main.ts"></script>
 </body>
 </html>
