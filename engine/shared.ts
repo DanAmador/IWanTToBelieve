@@ -141,8 +141,8 @@ export const patchesMip = (p: V2): V4 => fbmMip(p, 104).add(fbmMip(vec2(p.x.mul(
 // Each pass of the seed drill came out a little thicker or thinner, which from the air shows as faint stripes.
 export const drilled = (q: V2): Float => { const u = q.x.add(steered(q.y)).add(U.tramShift).div(U.tramGap).mul(4).toVar(), i = floor(u), e = smoothstep(0.42, 0.58, fract(u)), one = (k: Float) => hash(uint(k.add(4096))); return mix(one(i), one(i.add(1)), e).sub(0.5).mul(0.13).add(1); };
 // Where real plants give way to their pictures, in ranges: sooner seen from above, where there is less of each plant to
-// see. The edge is ragged, because an even one shows as a ring that follows the viewer about.
-export const lastPlants = (rising: Float): Float => mix(U.last.x, U.last.y, smoothstep(0.08, 0.4, rising));
+// see, and much later seen from low down, where a flat picture cannot hide that it is flat. The edge is ragged, because an even one shows as a ring that follows the viewer about.
+export const lastPlants = (rising: Float): Float => mix(U.last.x, U.last.y, smoothstep(0.12, 0.5, rising));
 export const RAGGED = 0.25;  // the most it moves in or out, as a share
 export const ragged = (p: V2, ranges: Float): Float => ranges.mul(clamp(fbm(p, 37).y.sub(0.5), -RAGGED, RAGGED).add(1));
 export const pictured = (p: V2, ranges: Float, rising: Float): Float => { const last = lastPlants(rising); return smoothstep(last.mul(0.42), last.mul(0.78), ragged(p, ranges)); };
@@ -195,8 +195,10 @@ export const skySeen = (f: V4, y: Float, ease: Float, pile: Float): Float => {
 };
 
 // One lighting model for every plant part. T runs along the fibre, n faces the viewer, leafy 0 = round stem, 1 = flat blade.
-export interface PlantLight { albedo: V3; T: V3; n: V3; V: V3; sun: V3; sky: Float; leafy: Float; gloss?: Float; /** 0 for one plant close up, 1 where a pixel holds many: their highlights blur together. */ many?: Float }
-export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1), many = float(0) }: PlantLight): V3 => {
+export interface PlantLight { albedo: V3; T: V3; n: V3; V: V3; sun: V3; sky: Float; leafy: Float; gloss?: Float; /** 0 for one plant close up, 1 where a pixel holds many: their highlights blur together. */ many?: Float | number }
+export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1), many: crowd = 0 }: PlantLight): V3 => {
+  // Fixed numbers are blended here, not in the shader: Firefox refuses a shader with a `mix` of three plain numbers in it.
+  const many = typeof crowd === 'number' ? float(crowd) : crowd, blend = (one: number, lots: number) => typeof crowd === 'number' ? float(one + (lots - one) * crowd) : mix(float(one), float(lots), crowd);
   const L = U.sunDir, TL = dot(T, L), TV = dot(T, V), across = sqrt(max(TL.mul(TL).oneMinus(), 0));
   const same = dot(normalize(L.sub(T.mul(TL)).add(1e-4)), normalize(V.sub(T.mul(TV)).add(1e-4))).mul(0.5).add(0.5);
   const nl = dot(n, L), towards = max(dot(V, L).negate(), 0), forward = towards.mul(towards).mul(towards);
@@ -204,7 +206,7 @@ export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1),
   // Light that went in the far side and came out this one: deeper in colour, strongest looking into the sun.
   const lum = dot(albedo, vec3(0.33)), deep = mix(albedo, albedo.mul(albedo).div(lum.add(0.04)), 0.45).mul(U.through).mul(0.95);
   const passed = deep.mul(mix(same.oneMinus().mul(0.4), clamp(nl.mul(-0.75).add(0.25), 0, 1), leafy)).mul(mix(forward.mul(1.5).add(0.5), forward.mul(0.35).add(0.4), many)).mul(U.glow);  // a crowd of plants scatters light every way, so its glow hardly depends on where you look from
-  const H = normalize(L.add(V)), TH = dot(T, H), sheen = pow(sqrt(max(TH.mul(TH).oneMinus(), 0)), mix(float(60), float(7), many)).mul(mix(float(0.3), float(0.05), many)).mul(across).mul(gloss).mul(U.shine);
+  const H = normalize(L.add(V)), TH = dot(T, H), sheen = pow(sqrt(max(TH.mul(TH).oneMinus(), 0)), blend(60, 7)).mul(blend(0.3, 0.05)).mul(across).mul(gloss).mul(U.shine);
   // Light that has bounced between plants many times. It reaches much deeper than direct sun, and takes on their colour.
   const inner = deep.mul(pow(max(sun, vec3(1e-5)), vec3(0.3))).mul(mix(forward.mul(0.8).add(0.35), float(0.3), many)).mul(0.3).mul(U.glow);
   const bounce = U.sunCol.mul(max(L.y, 0).add(0.12)).mul(vec3(0.1, 0.075, 0.04)).mul(sky);

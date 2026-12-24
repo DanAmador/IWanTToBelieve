@@ -169,7 +169,7 @@ export class Crop extends THREE.Group {
       if (!this.frustum.intersectsSphere(this.ball)) return;
       const up = Math.abs(eye.y - y - 0.5), dist = Math.hypot(Math.max(x - eu, 0, eu - x - w), Math.max(0, up - slack), Math.max(z - ev, 0, ev - z - d)) - stray;
       const end = Math.hypot(Math.max(Math.abs(x - eu), Math.abs(x + w - eu)), up + slack, Math.max(Math.abs(z - ev), Math.abs(z + d - ev))) + stray;
-      const steep = THREE.MathUtils.smoothstep((eye.y - y - 0.5 - slack) / end, 0.08, 0.4);  // the least steep any plant here is seen
+      const steep = THREE.MathUtils.smoothstep((eye.y - y - 0.5 - slack) / end, 0.12, 0.5);  // the least steep any plant here is seen
       if (dist * (1 - RAGGED) > range * (far + (above - far) * steep) * 1.1) return;
       if (level > 0 && dist < range * step / 2) { // nearest first, so what they hide is never shaded
         const h = N * step / 2, a = eu > x + w / 2 ? h : 0, b = ev > z + d / 2 ? h : 0;
