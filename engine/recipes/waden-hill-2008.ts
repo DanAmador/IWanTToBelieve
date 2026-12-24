@@ -30,7 +30,7 @@ export const wadenHill: Recipe = {
     ],
     note: 'Six equal curved paths sweep out from a standing disc and divide the crop into six crescents. Every path is part of the same size of circle, moved a little off centre and turned by a sixth of a turn. Follow one outwards and it becomes the scalloped rim.',
   },
-  stage: { height: 1.15, petal: '#cdbb1c', canopy: '#a9a92a', head: '#7f9a3e', green: '#8fa63a', laid: '#869d62', leaf: '#4c7044' }, // by eye from ground photos and the first aerials
+  stage: { height: 1.15, petal: '#cdbb1c', head: '#7f9a3e', green: '#8fa63a', laid: '#869d62', leaf: '#4c7044' }, // by eye from ground photos and the first aerials
   items: [
     // The order and lay are a guess: ground photos show rough, broken stems and no clear direction.
     { shape: 'ring', radius: DISC + 0.7, width: 1.4, from: FACING, seconds: 7, lay: { type: 'along', turn: 1 } }, // keeps the disc round, as it is in the photos

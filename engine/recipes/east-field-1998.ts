@@ -38,7 +38,7 @@ export const eastField1998: Recipe = {
       { label: 'Temporary Temples', url: 'https://temporarytemples.co.uk/crop-circles/1998-crop-circles' },
     ],
   },
-  stage: { stem: '#7f8b47', head: '#8b9450', leaf: '#5f7a3a', laid: '#b9c784', green: '#6f8438', canopy: '#6d7c3c' },
+  stage: { stem: '#7f8b47', head: '#8b9450', leaf: '#5f7a3a', laid: '#b9c784', green: '#6f8438' },
   items: [
     { shape: 'circle', radius: MIDDLE, start: 0, seconds: 15, lay: { type: 'swirl', turn: 1, out: 0 } },
     { turns: 7, start: 13, parts: [{ shape: 'polygon', points: PETAL, across: AXIS, seconds: 9, lay: { type: 'fixed', angle: AXIS + 90 } }] },

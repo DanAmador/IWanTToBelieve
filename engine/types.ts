@@ -35,7 +35,7 @@ export interface Grid { size: number; res: number }
 export interface AirView { yaw: number; pitch: number; dist: number; x: number; z: number }
 export interface WalkView { x: number; z: number; yaw: number; pitch: number }
 /** How a crop looked on the day, where that differs from its usual colours. */
-export type Stage = Partial<Pick<CropSpec, 'height' | 'stem' | 'head' | 'leaf' | 'laid' | 'green' | 'through' | 'petal' | 'canopy' | 'patchy' | 'shine'>>;
+export type Stage = Partial<Pick<CropSpec, 'height' | 'stem' | 'head' | 'leaf' | 'laid' | 'green' | 'through' | 'petal' | 'patchy' | 'shine'>>;
 export interface Source { label: string; url: string }
 /** What is on record about a real formation. */
 export interface Facts {
@@ -64,8 +64,10 @@ export type Detail = 0 | 1 | 2;
 export type CropId = 'wheat' | 'barley' | 'rapeseed' | 'maize' | 'meadow';
 export interface CropSpec {
   name: string; spacing: Pair; height: number; vary: number; jitter: number; sway: number; nod: number; reach: number; exposure: number;
-  stem: string; head: string; leaf: string; laid: string; green: string; through: string; petal?: string; canopy?: string; cover?: number;
+  stem: string; head: string; leaf: string; laid: string; green: string; through: string; petal?: string;
   sigma: [number, number, number]; patchy: number; rowGap: number; rowDepth: number; rough: number; shine: number; blooms?: number;
+  /** How bright the distant pictures are drawn, seen from low down and from above, so that they match the plants (measured), and how much brighter they get with distance. */
+  match: [low: number, above: number, far: number];
   ribbons: (detail: Detail) => Ribbon[];
 }
 

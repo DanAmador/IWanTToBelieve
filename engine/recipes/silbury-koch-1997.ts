@@ -53,7 +53,7 @@ export const silburyKoch: Recipe = {
     ],
   },
   // Dark olive brown in every photo, with very pale straw where it lies flat.
-  stage: { stem: '#77704a', head: '#7b6f4a', leaf: '#5f6a3c', laid: '#d8d2a4', green: '#666c38', canopy: '#6b6845' },
+  stage: { stem: '#77704a', head: '#7b6f4a', leaf: '#5f6a3c', laid: '#d8d2a4', green: '#666c38' },
   items: [
     { shape: 'polygon', points: [30, 90, 150, 210, 270, 330].map(a => polar(3 * EDGE, a)), start: 0, seconds: 11, lay: { type: 'swirl', turn: 1, out: 0 } },
     { turns: 6, start: 9.5, parts: [{ shape: 'polygon', points: STAR, at: [TIP * 2 / 3, 0], seconds: 7, lay: { type: 'swirl', turn: 1, out: 0 } },

@@ -104,7 +104,7 @@ export const eastField2007: Recipe = {
       { label: 'Temporary Temples', url: 'https://temporarytemples.co.uk/crop-circles/2007-crop-circles' },
     ],
   },
-  stage: { stem: '#9c9a55', head: '#a9a557', leaf: '#7f8a48', laid: '#cfcb94', green: '#7f8a3e', canopy: '#878a47' },
+  stage: { stem: '#9c9a55', head: '#a9a557', leaf: '#7f8a48', laid: '#cfcb94', green: '#7f8a3e' },
   items: [
     circle(LEFT, 0), circle(RIGHT, 0), circle(HEAD, 10.5), circle(LOOSE, 19), circle(SPUR, 20.5),
     ...STRINGS.flatMap(s => string(s.circles, s.start)),

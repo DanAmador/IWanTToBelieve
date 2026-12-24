@@ -4,12 +4,11 @@
 // when a tile changes level.
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, varyingProperty, uint, float, vec2, vec3, vec4, hash, mix, smoothstep, step, exp2, distance, length, normalize, cross, dot, sin, cos, max, min, radians, select, sign, abs, atan, floor, fract, log2, If, cameraProjectionMatrix, cameraViewMatrix, Discard } from 'three/tsl';
-import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour } from './shared';
+import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour, steered, drilled, clumps, lastPlants, ragged, RAGGED } from './shared';
+import { GAPS } from './patch';
 import type { CropId, CropSpec, Detail } from './types';
 
-// Past FAR ranges the canopy sheet is all anyone can see, so plants shrink away and stop being drawn.
-// Seen from above the sheet closes much sooner, and plants kept past that would poke through it as dots.
-const FAR = 5, FAR_ABOVE = 2.6, N = 16, LEVELS = 8, OFFSET = 8192, CAP = 16384, SPREAD = 8, SWAP = [5.5, 25], PART = { stem: 0, head: 1, leaf: 2, petal: 3, awn: 4 };
+const N = 16, LEVELS = 8, OFFSET = 8192, CAP = 16384, SPREAD = 8, SWAP = [5.5, 25], PART = { stem: 0, head: 1, leaf: 2, petal: 3, awn: 4 };
 
 function tileGeometry(crop: CropSpec, detail: Detail) {
   // One plant, then a copy for each cell of the tile.
@@ -48,7 +47,7 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     // Scatter each plant by the coarsest grid it survives to, so no level shows a lattice. Row crops stay in their rows.
     const bits = ux.bitOr(uz).toVar(), low = min(float(bits.bitAnd(bits.bitNot().add(uint(1)))), 64).toVar(), reach = min(low, SPREAD);
     const scatter = vec2(h1, h2).sub(0.5).mul(reach).mul(crop.jitter < 1 ? vec2(0, 0.96) : 0.96).add(crop.jitter < 1 ? vec2(h1.sub(0.5).mul(crop.jitter), 0) : 0);
-    const fq = gi.add(scatter).mul(vec2(...crop.spacing)).toVar(), p = toWorld(fq).toVar();
+    const fq = gi.add(scatter).mul(vec2(...crop.spacing)).toVar(); fq.x.subAssign(steered(fq.y)); const p = toWorld(fq).toVar();
 
     // Plants leave in turn as they get further away, those on the finest grid first, and the rest widen to fill in.
     const ground = terrain(p).toVar(), dist = distance(U.eye, vec3(p.x, ground.add(0.5), p.y)).toVar(), ranges = dist.div(U.range).toVar();
@@ -56,8 +55,8 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     // Between two models each plant swaps at its own moment.
     const finer = (e: number) => step(smoothstep(e * 0.75, e, dist.div(U.near)), h4.mul(0.998).add(0.001));
     const mine = (detail < 2 ? finer(SWAP[detail]) : float(1)).mul(detail ? finer(SWAP[detail - 1]).oneMinus() : 1);
-    const steep = smoothstep(0.08, 0.4, U.eye.y.sub(ground).sub(0.5).div(dist)), last = mix(float(FAR), float(FAR_ABOVE), steep).toVar();
-    const keep = select(low.lessThan(64), smoothstep(0.62, 0.96, ranges.div(low)), float(0)).oneMinus().mul(smoothstep(last.mul(0.72), last, ranges).oneMinus()).mul(mine).toVar();
+    const last = lastPlants(U.eye.y.sub(ground).sub(0.5).div(dist)).toVar(), hand = ragged(p, ranges).add(h4.sub(0.5).mul(0.12)).toVar();
+    const keep = select(low.lessThan(64), smoothstep(0.62, 0.96, ranges.div(low)), float(0)).oneMinus().mul(smoothstep(last.mul(0.74), last, hand).oneMinus()).mul(mine).mul(crop.jitter < 1 ? step(GAPS, h6) : 1).toVar();
 
     // Most of the work below is only for plants that can be seen. The others collapse to a point.
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(p.x, ground.add(U.height.mul(0.5)), p.y, 1)).toVar(), room = clip.w.add(U.height.mul(4));
@@ -69,7 +68,7 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
 
     // Standing: a natural lean, gusts, and each plant swaying at its own pace.
     const gust = gustAt(p, detail < 2).toVar(), beat = sin(U.time.mul(h1.mul(1.7).add(2.6)).add(h2.mul(6.28))).mul(gust.mul(0.09).add(0.025));
-    const a0 = h2.mul(6.283), lean = vec2(cos(a0), sin(a0)).mul(h3.mul(0.2).add(0.03).mul(crop.nod ? 1 : 0.45)).toVar();
+    const a0 = h2.mul(6.283), lean = vec2(cos(a0), sin(a0)).mul(h3.mul(0.2).add(0.03).mul(crop.nod ? 1 : 0.7)).toVar();
     lean.addAssign(U.windDir.mul(gust.mul(0.62).add(beat).add(0.05).mul(U.wind).mul(crop.sway)));
     const away = p.sub(U.walker.xy), near = length(away).add(0.001);  // the walker parts the crop
     lean.addAssign(away.div(near).mul(smoothstep(0.1, 0.9, near).oneMinus()).mul(1.15).mul(U.walker.z));
@@ -113,23 +112,20 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     pos.assign(at.add(A.mul(half).mul(side)));
 
     // Colour: by part, by plant, by clump, and by how ripe this patch of soil has made it.
-    const tone = h1.mul(0.5).add(0.74).mul(pt.y.mul(0.5).add(0.76));
+    const tone = h1.mul(0.5).add(0.74).mul(pt.y.mul(0.5).add(0.76)).mul(drilled(fq)).mul(clumps(fq));
     const base = mix(U.stem.mul(mix(vec3(0.6, 0.68, 0.5), vec3(1), smoothstep(0.05, 0.7, s))), U.head, head).toVar();
     base.assign(mix(base, U.leaf.mul(mix(float(0.72), float(1.12), s.add(h4.mul(0.4)))), leaf));
     base.assign(mix(base, U.head.mul(1.22), awn));
     const unripe = smoothstep(0.42, 0.74, pt.x.mul(0.75).add(pt.z.mul(0.25)).add(h4.sub(0.5).mul(0.22))).mul(U.patchy);
     base.assign(mix(base, U.green, unripe.mul(0.75)));
     base.assign(mix(base, U.laid, ease.mul(0.78).mul(petal.oneMinus())));
-    // With distance a plant takes on the colour of the canopy sheet it is about to hand over to.
-    const merge = smoothstep(0.9, last.mul(0.66), ranges).mul(ease.oneMinus()).toVar(), sheet = mix(mix(U.leaf, U.stem, 0.4), mix(U.canopy, U.green, unripe.mul(0.7)), 0.9);
-    base.assign(mix(base, sheet, merge.mul(0.85)));
     const flower = crop.blooms ? select(h5.lessThan(0.34), vec3(0.86, 0.82, 0.7), select(h5.lessThan(0.6), vec3(0.88, 0.6, 0.02), select(h5.lessThan(0.82), vec3(0.72, 0.035, 0.012), vec3(0.32, 0.12, 0.42)))) : U.petal;
-    base.assign(mix(base.mul(tone), mix(flower.mul(h1.mul(0.25).add(0.8)), U.laid.mul(tone).mul(0.8), ease.mul(crop.blooms ? 0.2 : 0.62)), petal).mul(mix(float(1), U.cover, merge)));
+    base.assign(mix(base.mul(tone), mix(flower.mul(h1.mul(0.25).add(0.8)), U.laid.mul(tone).mul(0.8), ease.mul(crop.blooms ? 0.2 : 0.62)), petal)); 
 
     const n0 = cross(A, T), face = normalize(n0.mul(sign(dot(n0, V).add(0.0001)))), round = leaf.mul(-0.55).add(0.8);
     const n = normalize(mix(face.add(A.mul(side).mul(round)), V.add(up.mul(0.9)), petal));
     const y = at.y.sub(ground), sun = sunThrough(p, y.add(0.03), cropTop(pt), detail, h4.sub(0.5).mul(crop.jitter < 1 ? 0.4 : 1.1).add(1)).mul(mix(float(1), smoothstep(0.05, 0.8, pile.mul(0.75).add(s.mul(0.25))).mul(0.8).add(0.2), ease));
-    const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)), many: smoothstep(0.35, 2.2, ranges) });
+    const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)), many: smoothstep(0.2, 0.8, ranges) });
     vCol.assign(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), pos.sub(U.eye), dist, pos.y));
     vAux.assign(vec4(side, part.sub(3.1).div(0.3), leaf.mul(smoothstep(3, 14, dist).oneMinus()), petal.mul(step(3.05, part))));
     });
@@ -164,7 +160,7 @@ export class Crop extends THREE.Group {
   }
   update(camera: THREE.Camera, system: THREE.CoordinateSystem) {
     this.mat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.mat, system);
-    const counts = [0, 0, 0], range = U.range.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, stray = SPREAD / 2 * Math.max(sx, sz), near = U.near.value;
+    const counts = [0, 0, 0], range = U.range.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, stray = SPREAD / 2 * Math.max(sx, sz) + 0.7, [far, above] = U.last.value.toArray(), near = U.near.value;
     const visit = (ix: number, iz: number, level: number): void => {
       const step = 2 ** level, w = N * step * sx, d = N * step * sz, x = ix * sx, z = iz * sz;
       if (x > FIELD_HALF || z > FIELD_HALF || x + w < -FIELD_HALF || z + d < -FIELD_HALF) return;
@@ -174,7 +170,7 @@ export class Crop extends THREE.Group {
       const up = Math.abs(eye.y - y - 0.5), dist = Math.hypot(Math.max(x - eu, 0, eu - x - w), Math.max(0, up - slack), Math.max(z - ev, 0, ev - z - d)) - stray;
       const end = Math.hypot(Math.max(Math.abs(x - eu), Math.abs(x + w - eu)), up + slack, Math.max(Math.abs(z - ev), Math.abs(z + d - ev))) + stray;
       const steep = THREE.MathUtils.smoothstep((eye.y - y - 0.5 - slack) / end, 0.08, 0.4);  // the least steep any plant here is seen
-      if (dist > range * (FAR + (FAR_ABOVE - FAR) * steep)) return;
+      if (dist * (1 - RAGGED) > range * (far + (above - far) * steep) * 1.1) return;
       if (level > 0 && dist < range * step / 2) { // nearest first, so what they hide is never shaded
         const h = N * step / 2, a = eu > x + w / 2 ? h : 0, b = ev > z + d / 2 ? h : 0;
         visit(ix + a, iz + b, level - 1); visit(ix + h - a, iz + b, level - 1); visit(ix + a, iz + h - b, level - 1); visit(ix + h - a, iz + h - b, level - 1); return;

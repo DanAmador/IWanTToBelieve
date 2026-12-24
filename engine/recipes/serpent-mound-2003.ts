@@ -44,7 +44,7 @@ export const serpentMound: Recipe = {
     note: 'An eye with a narrow upright pupil, drawn in soybeans near the Great Serpent Mound, a huge snake shaped from earth in ancient times. Photos from the air show the flattened plants as thin dark lines, with tan patches in the corners of the eye. Reported sizes run from 200 to 300 feet, and we used the most detailed one, 271 feet.',
   },
   // Waist-high, leafy and never yellow, unlike the rapeseed it is grown from here. Laid areas look tan from the air.
-  stage: { height: 0.85, petal: '#5f7a45', canopy: '#66804a', head: '#6b8449', stem: '#6d7c42', leaf: '#4c6a38', green: '#68824a', laid: '#a08f62', through: '#b9cc78' },
+  stage: { height: 0.85, petal: '#5f7a45', head: '#6b8449', stem: '#6d7c42', leaf: '#4c6a38', green: '#68824a', laid: '#a08f62', through: '#b9cc78' },
   items: [
     // The large ring is recorded as laid clockwise. The order, and every other direction, are guesses.
     round(0, 1, cornerOnRing, 0, 14), round(TOP, LID, lift, 9, 10),

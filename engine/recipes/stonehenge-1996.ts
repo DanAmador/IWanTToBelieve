@@ -94,7 +94,7 @@ export const stonehenge: Recipe = {
       { label: 'Temporary Temples', url: 'https://temporarytemples.co.uk/crop-circles/1996-crop-circles' },
     ],
   },
-  stage: { stem: '#9c9a55', head: '#a9a557', leaf: '#7f8a48', laid: '#cfc88a', green: '#7f8a3e', canopy: '#858a42' },
+  stage: { stem: '#9c9a55', head: '#a9a557', leaf: '#7f8a48', laid: '#cfc88a', green: '#7f8a3e' },
   items: grow(),
   air: { yaw: 1.3, pitch: 0.7, dist: 178, x: 0, z: 0 },
   walk: { x: 10, z: -47.5, yaw: -2.25, pitch: -0.13 }, // in the largest circle, by the neck to the next one

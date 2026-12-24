@@ -1,7 +1,8 @@
 // Uniforms, noise, terrain, wind and light: everything the crop, ground, canopy and trees have in common.
 import * as THREE from 'three/webgpu';
-import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, acos, abs, select } from 'three/tsl';
+import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, floor, step, hash, uint, acos, abs, select, atan, int, mod, log, dFdx, dFdy } from 'three/tsl';
 import { TURN } from './land';
+import { RISE, ROUND, LAYERS, DEEP, TOP, type Patch } from './patch';
 import type { Detail, Float, Pair, V2, V3, V4 } from './types';
 
 export const FIELD_HALF = 200;
@@ -11,13 +12,13 @@ export const U = {
   progress: uniform(1), fieldSize: uniform(64), tramGap: uniform(24), tramShift: uniform(7), time: uniform(0), wind: uniform(0.4), windDir: uniform(new THREE.Vector2(0.86, 0.51)),
   // The crop, set from crops.ts
   height: uniform(0.9), stem: col('#a88a4a'), head: col('#c08a3a'), leaf: col('#a08a4c'), petal: col('#f0c810'), laid: col('#cfae6c'),
-  green: col('#8a9a3c'), canopy: col('#b4823a'), patchy: uniform(0.6), sigma: v3(1.1, 1.7, 2.9), through: col('#ffc060'), rowGap: uniform(0.125), rowDepth: uniform(0.1), rough: uniform(1),
+  green: col('#8a9a3c'), crown: col('#c08a3a'), ripens: uniform(1), patchy: uniform(0.6), sigma: v3(1.1, 1.7, 2.9), through: col('#ffc060'), rowGap: uniform(0.125), rowDepth: uniform(0.1), rough: uniform(1),
   thickness: uniform(1), mess: uniform(0.5), shine: uniform(0.6), glow: uniform(1), occlusion: uniform(1),
   // Light
   sunDir: v3(0, 1, 0), sunCol: col('#fff'), ambCol: col('#fff'), skySun: uniform(new THREE.Vector2(1, 0)), night: uniform(0), haze: uniform(0.00042), mist: uniform(0), exposure: uniform(1), clouds: uniform(0.5),
   soil: col('#4b3626'),
   // View
-  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), near: uniform(1), cover: uniform(0.62), full: uniform(1.5), debug: uniform(0),
+  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), near: uniform(1), last: uniform(new THREE.Vector2(3.2, 1.5)), patch: uniform(new THREE.Vector2(3, 3)), match: v3(1, 1, 0), debug: uniform(0),
 };
 
 // ---- Noise -------------------------------------------------------------------------------------
@@ -72,6 +73,29 @@ const reached = (f: V4, late: Float) => { const t = f.z.mul(0.93).add(0.012).add
 // How far down the crop is at this point now. Purely a function of progress, so scrubbing is exact.
 // `soft` is half the width of the edge in metres. Give it the size of a pixel and the edge stays smooth from any height.
 export const fallen = (f: V4, edge: Float, late: Float, soft: Float = float(0.04)): Float => reached(f, late).mul(smoothstep(soft.negate(), soft, f.w.add(edge)));
+// Pictures of the crop from many directions, made in patch.ts. One set per crop, and only the one in use is read.
+export function patchTexture({ size, texels }: Patch): THREE.DataArrayTexture {
+  const t = new THREE.DataArrayTexture(texels as Uint8Array<ArrayBuffer>, size, size, LAYERS); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t;
+}
+const patchNode = texture(patchTexture({ size: 1, metres: [1, 1], texels: new Uint8Array(LAYERS * 4).fill(128) }));
+export function setPatch(tex: THREE.DataArrayTexture, metres: Pair) { patchNode.value = tex; U.patch.value.set(...metres); }
+// What a line of sight meets on its way down through the crop: crown share, leaf share, height as a share of the crop's,
+// and tone. `q` is where it crosses the picture plane and V points to the viewer, both in field coordinates.
+export const lookInto = (q: V2, V: V3): { crown: Float; leaf: Float; high: Float; tone: Float } => {
+  const at = vec2(q.x.add(steered(q.y)), q.y).div(U.patch).toVar(), gx = dFdx(at).toVar(), gy = dFdy(at).toVar();
+  // One picture repeated shows as a grid from the air. So the field is cut into crooked pieces and each reads the picture
+  // from a place of its own, moved by whole rows so that rows run on unbroken.
+  const bend = fbm(q, 13).xy.sub(0.5).mul(1.5), piece = floor(at.mul(0.83).add(bend)).add(4096), seed = uint(piece.x).mul(uint(8192)).add(uint(piece.y)).toVar(), rows = U.patch.x.div(U.rowGap).round();
+  at.addAssign(vec2(floor(hash(seed).mul(rows)).div(rows), hash(seed.add(uint(77777777)))));
+  let rise: Float = float(0); for (let i = 1; i < RISE.length; i++) rise = rise.add(clamp(V.y.sub(RISE[i - 1]).div(RISE[i] - RISE[i - 1]), 0, 1));
+  const turn = fract(atan(V.z, V.x).div(Math.PI * 2)).mul(ROUND).toVar(), a = floor(turn).toVar(), e = floor(min(rise, RISE.length - 1.001)).toVar();
+  const from = (de: number, da: number) => patchNode.sample(at).depth(int(e.add(de).mul(ROUND).add(mod(a.add(da), ROUND)).add(0.5))).grad(gx, gy);
+  // Blend quickly between neighbours, so that two are seen at once only briefly.
+  const ka = smoothstep(0.25, 0.75, turn.sub(a)), ke = smoothstep(0.15, 0.85, rise.sub(e));
+  const s = mix(mix(from(0, 0), from(0, 1), ka), mix(from(1, 0), from(1, 1), ka), ke).toVar();
+  return { crown: s.x, leaf: s.y, high: log(max(s.z, 0.004)).div(DEEP).add(TOP), tone: s.w.mul(2) };
+};
 export const pixelAt = (dist: Float, V: V3): Float => U.pixel.mul(dist).div(sqrt(max(abs(V.y), 0.15)));
 
 // ---- Land --------------------------------------------------------------------------------------
@@ -92,13 +116,41 @@ export const terrain = (p: V2): Float => {
     .add(far.mul(far).mul(far.mul(-2).add(3)).mul(sin(p.x.mul(0.0024).add(2)).mul(cos(p.y.mul(0.0021).add(0.4))).mul(44).add(58)
       .add(sin(p.x.mul(0.0061).sub(p.y.mul(0.0047))).mul(19)).add(sin(p.x.mul(0.013).add(p.y.mul(0.011))).mul(5))));
 };
-// Tractor lines: pairs of wheel tracks, usually every 24 m. 0 in a track, 1 in crop. Takes field coordinates.
-export const tramline = (q: V2, soft: Float = float(0)): Float => smoothstep(float(0.15).sub(soft), soft.add(0.26), fract(q.x.add(sin(q.y.mul(0.021)).mul(0.5)).add(U.tramShift).div(U.tramGap)).sub(0.5).mul(U.tramGap).abs().sub(0.95).abs());
+// How far off a straight line the tractor steered. Rows and tractor lines share it, as one follows the other.
+export const steered = (y: Float): Float => sin(y.mul(0.021)).mul(0.5).add(sin(y.mul(0.063).add(1)).mul(0.16));
+// Tractor lines: pairs of wheel tracks, usually every 24 m, and one pair right round the field where it turned.
+// 0 in a track, 1 in crop. Takes field coordinates.
+const HEADLAND = 12;
+export const tramline = (q: V2, soft: Float = float(0)): Float => {
+  const track = (d: Float) => smoothstep(float(0.15).sub(soft), soft.add(0.26), d.abs().sub(0.95).abs()), inside = float(FIELD_HALF - HEADLAND).sub(max(q.x.abs(), q.y.abs()));
+  return min(max(track(fract(q.x.add(steered(q.y)).add(U.tramShift).div(U.tramGap)).sub(0.5).mul(U.tramGap)), step(inside, 0)), track(inside));
+};
 export const inField = (q: V2): Float => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs(), q.y.abs())).oneMinus();
 
 // Slow variation across the field: x is soil (height and ripeness), y is finer clumping, z and w are spare.
 // Two turned, unequal scales, so the pattern does not repeat within the field.
 export const patches = (p: V2): V4 => fbm(p, 104).add(fbm(vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8))), 271)).mul(0.5).sub(0.5).mul(1.4).add(0.5);
+// The share of a pixel taken up by wheel tracks, however small they are in it, so that lines stay whole from any height.
+export const tracks = (q: V2): Float => {
+  const share = (d: Float, w: Float) => { const at = d.abs().sub(0.95).abs(); return clamp(float(0.21).add(w.mul(0.5)).sub(at).div(w), 0, 1).mul(min(float(0.7).div(w), 1)); };  // a little more than their real width, as the crop beside them hides in shade
+  const u = q.x.add(steered(q.y)).add(U.tramShift).toVar(), wide = (v: Float) => max(dFdx(v).abs().add(dFdy(v).abs()), 0.03), inside = float(FIELD_HALF - HEADLAND).sub(max(q.x.abs(), q.y.abs())).toVar();
+  return max(share(fract(u.div(U.tramGap)).sub(0.5).mul(U.tramGap), wide(u)).mul(step(0, inside)), share(inside, wide(inside)));
+};
+// The same, for fragments seen from any height.
+export const patchesMip = (p: V2): V4 => fbmMip(p, 104).add(fbmMip(vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8))), 271)).mul(0.5).sub(0.5).mul(1.4).add(0.5);
+// Each pass of the seed drill came out a little thicker or thinner, which from the air shows as faint stripes.
+export const drilled = (q: V2): Float => { const u = q.x.add(steered(q.y)).add(U.tramShift).div(U.tramGap).mul(4).toVar(), i = floor(u), e = smoothstep(0.42, 0.58, fract(u)), one = (k: Float) => hash(uint(k.add(4096))); return mix(one(i), one(i.add(1)), e).sub(0.5).mul(0.13).add(1); };
+// Where real plants give way to their pictures, in ranges: sooner seen from above, where there is less of each plant to
+// see. The edge is ragged, because an even one shows as a ring that follows the viewer about.
+export const lastPlants = (rising: Float): Float => mix(U.last.x, U.last.y, smoothstep(0.08, 0.4, rising));
+export const RAGGED = 0.25;  // the most it moves in or out, as a share
+export const ragged = (p: V2, ranges: Float): Float => ranges.mul(clamp(fbm(p, 37).y.sub(0.5), -RAGGED, RAGGED).add(1));
+export const pictured = (p: V2, ranges: Float, rising: Float): Float => { const last = lastPlants(rising); return smoothstep(last.mul(0.42), last.mul(0.78), ragged(p, ranges)); };
+
+// Lighter and darker streaks a few metres across, drawn out the way the field was drilled. Takes field coordinates.
+// Two layers, a little askew, so that neither shows its repeat.
+const clumpsOf = (read: (p: V2, m: number) => V4) => (q: V2): Float => read(vec2(q.x.add(q.y.mul(0.06)), q.y.mul(0.3)), 37).y.add(read(vec2(q.x.mul(0.97).sub(q.y.mul(0.1)), q.y.mul(0.45).add(q.x.mul(0.2))), 61).z).sub(1).mul(0.36).add(1);
+export const clumps = clumpsOf(fbm), clumpsMip = clumpsOf(fbmMip);
 export const cropTop = (pt: V4): Float => pt.x.sub(0.5).mul(0.42).add(pt.y.sub(0.5).mul(0.3)).add(1);
 
 
@@ -126,7 +178,7 @@ export const sunThrough = (p: V2, y: Float, top: Float, detail: Detail = 0, thic
   const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat).toVar(), dir = U.sunDir.xz.div(flat).toVar(), high = U.height.mul(top).toVar();
   const out = clamp(high.sub(y).div(rise), 0, 18).toVar(), gone = float(0).toVar(), depth = float(0).toVar(), under = below(y.div(high)).toVar(), steps = [5, 3, 2][detail];
   for (let i = 0; i < steps; i++) {
-    const q = p.add(dir.mul(gone)).toVar(), f = field(q).toVar(), stands = fallen(f, float(0), float(0)).oneMinus().mul(tramline(toField(q)));
+    const q = p.add(dir.mul(gone)).toVar(), f = field(q).toVar(), stands = fallen(f, float(0), float(0)).oneMinus().mul(detail === 2 ? 1 : tramline(toField(q)));  // tracks are too fine to follow from far off, where they would sparkle
     const next = i === steps - 1 ? out : min(gone.add(clamp(abs(f.w).mul(1.1), 0.22, 3)), out), upTo = below(y.add(next.mul(rise)).div(high)).toVar();
     depth.addAssign(upTo.sub(under).mul(stands)); under.assign(upTo); gone.assign(next);
   }

@@ -4,14 +4,16 @@ import { pass, vec3, uv, smoothstep, mix, dot, vec4, renderOutput, screenCoordin
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { bakeMap, PLAN_N } from './field';
 import { FORMATIONS } from './formations';
-import { U, setField, mapTexture, terrainAt } from './shared';
+import { bakePatch, QUICK, type Patch } from './patch';
+import { createProps } from './props';
+import { U, setField, mapTexture, patchTexture, setPatch, terrainAt } from './shared';
 import { CROPS } from './crops';
 import { Crop } from './crop';
 import { createGround, createCanopy, createTrees, createSky, createMotes, createBirds } from './world';
 import { setSky } from './atmosphere';
 import { Cameras } from './cameras';
 import { createUI } from './ui';
-import type { Actions, AirView, BakedMap, CropId, CropSpec, FormationId, Look, Mode, Plan, State, Tuned, WalkView } from './types';
+import type { Actions, AirView, BakedMap, CropId, CropSpec, FormationId, Look, Mode, Pair, Plan, State, Tuned, WalkView } from './types';
 
 /** What is kept when the page is reloaded in place. */
 interface Saved { state?: Partial<State>; tuned?: Tuned; walk?: WalkView; air?: AirView }
@@ -64,9 +66,10 @@ async function start(saved: Saved = {}) {
     else if (link.worker) link.worker.postMessage(id); else drawHere(id);
     return promise;
   }
+  const props = createProps(); scene.add(props);  // sets its own drawing order
   function shape(id: FormationId) {
     const m = maps.get(id)!; maps.delete(id); maps.set(id, m);  // most recent last
-    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N;
+    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N; props.visit(plan);
     for (const [old, { tex }] of maps) if (maps.size > KEEP && old !== id) { maps.delete(old); tex.dispose(); }
   }
   await prepare(state.shape); shape(state.shape);
@@ -84,18 +87,26 @@ async function start(saved: Saved = {}) {
   const noise = hash(dots).add(hash(dots.add(uint(77777777)))).sub(1).div(255); pipeline.outputNode = vec4(renderOutput(vec4(graded, 1)).rgb.add(noise), 1);
 
   let grow = 0, exposure = 0, target = 1;
+  // Pictures of each crop for the distance, drawn on another thread: a coarse set at once, the full one some seconds later.
+  const patches: Partial<Record<CropId, { tex: THREE.DataArrayTexture; metres: Pair }>> = {}, wanted = new Set<string>();
+  const keep = (id: CropId, p: Patch) => { patches[id]?.tex.dispose(); const tex = patchTexture(p); renderer.initTexture(tex); patches[id] = { tex, metres: p.metres }; if (state.crop === id) setPatch(tex, p.metres); };
+  let artist: Worker | null = null; const alone = () => { artist = null; if (!patches[state.crop]) keep(state.crop, bakePatch(CROPS[state.crop], ...QUICK)); };
+  try { artist = new Worker(new URL('./patch.worker.ts', import.meta.url), { type: 'module' }); artist.onmessage = (e: MessageEvent<{ id: CropId; patch: Patch }>) => keep(e.data.id, e.data.patch); artist.onerror = alone; } catch { /* not allowed here */ }
+  const draw = (id: CropId, quick: boolean) => { const key = id + quick; if (artist && !wanted.has(key)) { wanted.add(key); artist.postMessage({ id, quick }); } };
+  function picture(id: CropId) { const p = patches[id]; if (p) setPatch(p.tex, p.metres); if (!artist) return alone(); draw(id, true); draw(id, false); }
   function dress() { // push the crop and the person's changes into the shaders
     const c = spec(), v = look();
     for (const k of ['stem', 'head', 'leaf', 'laid'] as const) U[k].value.set(v[k]);
     for (const k of ['green', 'through'] as const) U[k].value.set(c[k]);
-    U.petal.value.set(c.petal ?? '#ffffff'); U.canopy.value.set(c.canopy ?? v.head); U.cover.value = c.cover ?? 0.66; U.full.value = c.jitter < 1 ? 1 : 1.5;  // rows thin out a whole row at a time, so the sheet must close sooner
-    U.sigma.value.set(...c.sigma);
+    U.petal.value.set(c.petal ?? '#ffffff'); const showy = !!c.petal && !c.blooms && c.jitter === 1; U.crown.value.set(showy ? c.petal! : v.head); U.ripens.value = showy ? 0 : 1;  // rapeseed is coloured by its flowers
+    U.last.value.set(2.4, c.jitter < 1 || showy ? 0.95 : 1.25);  // rows thin out a whole row at a time, and flowers are costly, so from above their pictures take over sooner
+    U.sigma.value.set(...c.sigma); U.match.value.set(...c.match);
     for (const k of ['thickness', 'mess', 'patchy', 'shine', 'glow', 'occlusion', 'clouds'] as const) U[k].value = v[k];
     for (const k of ['rowGap', 'rowDepth', 'rough'] as const) U[k].value = c[k];
     ui.values(v);
   }
   // The old crop stays until the new one's shaders are ready.
-  async function wear(id: CropId) { state.next = id; await ready(id); if (state.next !== id || state.crop === id) return; state.crop = id; crop.use(id, CROPS[id]); dress(); grow = 0; }
+  async function wear(id: CropId) { state.next = id; await ready(id); if (state.next !== id || state.crop === id) return; state.crop = id; crop.use(id, CROPS[id]); picture(id); dress(); grow = 0; }
   const address = () => { if (asked() !== state.shape) history.replaceState(null, '', '#/' + state.shape); };
   let picks = 0; // crops the person has chosen
   const on: Actions = {
@@ -120,7 +131,7 @@ async function start(saved: Saved = {}) {
   addEventListener('hashchange', () => { const id = asked() ?? (/^#?\/?$/.test(location.hash) ? FIRST : undefined); if (id) on.shape(id); else address(); });
   if (location.hash) address();
   const ui = createUI({ crops: CROPS, formations: FORMATIONS, plan, state, on });
-  crop.use(state.crop, CROPS[state.crop]); dress(); cams.setMode(state.mode); if (state.mode === 'walk') cams.blend = 1;
+  crop.use(state.crop, CROPS[state.crop]); picture(state.crop); dress(); cams.setMode(state.mode); if (state.mode === 'walk') cams.blend = 1;
   if (saved.walk) Object.assign(cams.walk, saved.walk); if (saved.air) { Object.assign(cams.air, saved.air); Object.assign(cams.airNow, saved.air); }
   self.claude?.hot?.snapshot(() => ({ state, tuned, walk: cams.walk, air: cams.air }));
 
@@ -135,7 +146,7 @@ async function start(saved: Saved = {}) {
   async function getReady() {
     const ids = Object.keys(FORMATIONS), next = ids[(ids.indexOf(state.shape) + 1) % ids.length];
     await prepare(next);
-    for (const id in CROPS) { await new Promise(r => setTimeout(r, 150)); await ready(id as CropId); }
+    for (const id in CROPS) { await new Promise(r => setTimeout(r, 150)); await ready(id as CropId); draw(id as CropId, true); }
     settled = true;
   }
 
@@ -192,7 +203,7 @@ async function start(saved: Saved = {}) {
     if (tick % 20 === 0) ui.stats(`${gpu ? 'WebGPU' : 'WebGL2'}, ${Math.round(1000 / ms)} frames a second${resting ? ' (resting)' : ''}${gpuMs ? `, ${gpuMs.toFixed(1)} ms each on the GPU` : ''}. ${Math.round(crop.stats.plants / 1000)}k plants, ${(crop.stats.triangles / 1e6).toFixed(1)}M triangles, detail ${Math.round(power * 100)}%, sharpness ${Math.round(sharp * 100)}%.`);
   }
   // For checks: jump to a state and settle there.
-  self.lab = { cams, crop, renderer, U, frame, on, state, set(o) { if (o.shape && o.shape !== state.shape && maps.has(o.shape)) show(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); grow = 1; exposure = 0; cams.idle = -1e9; } };
+  self.lab = { cams, crop, renderer, U, frame, on, state, set(o) { if (o.shape && o.shape !== state.shape && maps.has(o.shape)) show(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); picture(o.crop); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); grow = 1; exposure = 0; cams.idle = -1e9; } };
   frame(performance.now(), 0); await renderer.setAnimationLoop(t => frame(t));
   getReady();
   const l = document.getElementById('loading')!; l.classList.add('done'); setTimeout(() => l.remove(), 900);
