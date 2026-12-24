@@ -29,8 +29,27 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--dark);color:var(
 #loading.done{opacity:0;pointer-events:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
 :focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:6px}
-.ui{transition:opacity .7s}
+.ui{transition:opacity .7s,visibility 0s}
 .quiet .ui{opacity:0}
+.riding .ui{opacity:0;visibility:hidden;transition:opacity .9s,visibility 0s .9s}
+.riding.quiet,.riding.quiet #view{cursor:none}
+.riding:not(.quiet) #by{opacity:1;visibility:visible;transition:opacity .7s,visibility 0s}
+#caption{position:fixed;left:clamp(20px,5vw,84px);right:20px;bottom:clamp(96px,13vh,150px);pointer-events:none;opacity:0;transform:translateY(14px);transition:opacity 1.4s,transform 1.8s cubic-bezier(.2,.7,.2,1);text-shadow:0 1px 3px #0f0c0699,0 2px 26px #0f0c06b3}
+#caption.on{opacity:1;transform:none;transition-duration:2.2s,2.8s}
+#c-name{margin:0;font:700 clamp(38px,6.2vw,84px)/1.02 Almendra,Cabin,serif;text-wrap:balance}
+#c-where,#c-when{margin:12px 0 0;font-size:clamp(16px,1.6vw,21px)}
+#c-when{margin-top:2px;opacity:.88}
+#opening{position:fixed;inset:0;display:grid;place-content:center;padding:24px 24px 16vh;text-align:center;pointer-events:none;opacity:0;font:700 clamp(46px,9.5vw,132px)/1 Almendra,Cabin,serif;text-wrap:balance;text-shadow:0 2px 34px #0f0c0699;transition:opacity 2.4s}
+#opening.on{opacity:1}
+#ride{position:fixed;right:clamp(10px,3vw,40px);bottom:clamp(14px,3.4vh,34px);display:flex;gap:6px;opacity:0;visibility:hidden;transition:opacity .7s,visibility 0s .7s}
+.riding #ride{opacity:1;visibility:visible;transition:opacity .7s,visibility 0s}
+.riding.quiet #ride{opacity:0}
+#pick[aria-expanded=true]~#resume{display:none}
+#panel{z-index:2}
+#ride button{min-height:44px;padding:0 14px;font-size:17px;text-shadow:0 1px 6px #0f0c06cc}
+#ride button:hover{color:var(--gold)}
+#resume{min-height:44px;margin-top:10px;padding:0 18px;border-radius:22px;background:#15120bb8;color:var(--gold);display:block}
+#resume:hover{background:#15120bf0}
 .shade{position:fixed;left:0;right:0;pointer-events:none}
 #shade-top{top:0;height:130px;background:linear-gradient(#0f0c0659,#0f0c0600)}
 #shade-low{bottom:0;height:290px;background:linear-gradient(#0f0c0600,#0f0c0673 62%,#0f0c06a8)}
@@ -132,7 +151,10 @@ h1{font-size:22px;left:14px;top:12px}nav{left:auto;right:6px;top:0}nav button{pa
 <canvas id="view" aria-label="A field with a crop circle in it, seen in 3D. Drag to look around, scroll to zoom, W A S D to move."></canvas>
 <div class="shade ui" id="shade-top"></div><div class="shade ui" id="shade-low"></div>
 <h1 class="ui">I want to believe</h1>
-<div id="about" class="ui"><button id="pick" aria-expanded="false" aria-controls="list"><span id="name"></span></button><p id="facts"></p><button id="recorded" hidden></button></div>
+<div id="about" class="ui"><button id="pick" aria-expanded="false" aria-controls="list"><span id="name"></span></button><p id="facts"></p><button id="recorded" hidden></button><button id="resume">Continue the journey</button></div>
+<div id="opening" aria-hidden="true">I want to believe</div>
+<div id="caption" role="status"><h2 id="c-name"></h2><p id="c-where"></p><p id="c-when"></p></div>
+<div id="ride"><button id="explore">Explore this field</button><button id="next">Next</button></div>
 <section id="list" aria-label="Formations" hidden><header><h2>Formations</h2><button id="done">Close</button></header><div id="shapes" role="group" aria-label="Formation"></div><h2 id="where"></h2><p id="note"></p><p id="made">Rebuilt by eye from photographs. The layout follows the real one. The way the crop lies and the order it falls in are our best guess.</p><p id="sources"></p></section>
 <nav class="ui" aria-label="View"><button id="air" aria-pressed="true">Air</button><button id="walk" aria-pressed="false">Walk</button><i></i><button id="map" aria-pressed="false">Vector field</button><button id="tune" aria-expanded="false" aria-controls="panel">Tune</button></nav>
 <p id="by" class="ui"><a href="https://drevolan.com/">By Dan Amador</a><a href="https://drevolan.com/privacy.html">Privacy</a></p>

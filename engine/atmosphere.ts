@@ -50,11 +50,15 @@ function skyRay(j: number, cosAz: number, sy: number) {
 
 const lum = (c: THREE.Color) => c.r * 0.25 + c.g * 0.65 + c.b * 0.1, MOON = new THREE.Vector3(-0.62, 0.55, -0.42).normalize();
 let last = NaN;
-// day: 0 sunrise, 0.5 noon, 1 sunset, up to 1.2 for moonlight. Returns the exposure an eye would settle on.
+/** The compass direction of the sun, in radians from x towards z. */
+export const sunAzimuth = (day: number) => Math.PI * (1.08 * Math.min(Math.max(day, 0), 1) - 0.04) + 0.35;
+// day: 0 sunrise, 0.5 noon, 1 sunset, up to 1.2 for moonlight, and from -0.2 the same night's end.
+// Returns the exposure an eye would settle on.
 export function setSky(day: number): number | null {
   if (day === last) return null; last = day;
-  const e = day <= 1 ? 0.012 + Math.sin(Math.PI * day) * 0.99 : 0.012 - (day - 1) / 0.2 * 0.34, az = Math.PI * (1.08 * Math.min(day, 1) - 0.04) + 0.35;
-  const sy = Math.sin(e), moon = THREE.MathUtils.smoothstep(day, 1.03, 1.13), low = (1 - THREE.MathUtils.smoothstep(sy, 0.02, 0.22)) * (1 - moon), data = skyTex.image.data!, amb = [0, 0, 0]; let weight = 0;
+  const late = day < 0 ? 1 - day : day;  // before dawn is as dark as after dusk
+  const e = late <= 1 ? 0.012 + Math.sin(Math.PI * day) * 0.99 : 0.012 - (late - 1) / 0.2 * 0.34, az = sunAzimuth(day);
+  const sy = Math.sin(e), moon = THREE.MathUtils.smoothstep(late, 1.03, 1.13), low = (1 - THREE.MathUtils.smoothstep(sy, 0.02, 0.22)) * (1 - moon), data = skyTex.image.data!, amb = [0, 0, 0]; let weight = 0;
   const base = [0.0035, 0.0065, 0.0145];
   for (let j = 0; j < SKY_H; j++) for (let i = 0; i < SKY_W; i++) {
     const v = j / (SKY_H - 1), c = skyRay(j, Math.cos(i / (SKY_W - 1) * Math.PI), sy), k = (j * SKY_W + i) * 4, w = v * v * v;
@@ -66,9 +70,9 @@ export function setSky(day: number): number | null {
   skyTex.needsUpdate = true;
   U.ambCol.value.setRGB(...amb.map(a => a / weight * 1.35) as Rgb);
   U.skySun.value.set(Math.cos(az), Math.sin(az)); U.night.value = moon;
-  const still = THREE.MathUtils.smoothstep; U.mist.value = 0.0042 * (1 - still(day, 0.02, 0.2)) + 0.0011 * still(day, 0.86, 1.02) + 0.0012 * moon + 0.00008;  // cool, still air holds mist
-  sunlight(0.1, sy, T); const s = POWER / Math.PI * (1 - moon) * (1 - THREE.MathUtils.smoothstep(day, 0.995, 1.0105));  // gone before the ground cuts it off
-  if (day > 1.05) { U.sunDir.value.copy(MOON); U.sunCol.value.setRGB(0.066, 0.1, 0.162).multiplyScalar(THREE.MathUtils.smoothstep(day, 1.05, 1.14)); }
+  const still = THREE.MathUtils.smoothstep; U.mist.value = 0.0034 * (1 - still(day, 0.02, 0.2)) * still(day, -0.14, 0) + 0.0007 * still(day, 0.86, 1.02) + 0.0012 * moon + 0.00008;  // cool, still air holds mist
+  sunlight(0.1, sy, T); const s = POWER / Math.PI * (1 - moon) * (1 - THREE.MathUtils.smoothstep(late, 0.995, 1.0105));  // gone before the ground cuts it off
+  if (late > 1.05) { U.sunDir.value.copy(MOON); U.sunCol.value.setRGB(0.066, 0.1, 0.162).multiplyScalar(THREE.MathUtils.smoothstep(late, 1.05, 1.14)); }
   else { U.sunDir.value.set(Math.cos(az) * Math.cos(e), Math.max(sy, 0.012), Math.sin(az) * Math.cos(e)).normalize(); // The eye adapts to a low sun, so bring its colour part of the way back to a warm white.
     const c = T.map(v => v * s), l = c[0] * 0.25 + c[1] * 0.65 + c[2] * 0.1, k = 0.62; U.sunCol.value.setRGB(...[1.32, 0.99, 0.62].map((w, i) => c[i] * (1 - k) + l * w * k) as Rgb); }
   return (1 - 0.2 * still(sy, 0.35, 0.8)) * (1 - 0.2 * low) * Math.min(1.02 / (lum(U.sunCol.value) * 0.3 + lum(U.ambCol.value) * 0.9 + 0.12 * (1 - moon * 0.55)), 14);

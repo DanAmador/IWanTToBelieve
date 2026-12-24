@@ -74,12 +74,16 @@ function groundMaterial(away: boolean) {
     const wood = step(r1, 0.13), t = r1.sub(0.13).div(0.87);
     const kinds: [number, string][] = [[0.2, '#8d6d2c'], [0.34, '#a88f58'], [0.6, '#48602a'], [0.74, '#647634'], [0.84, '#5a4632'], [0.92, '#a8900f'], [1.01, '#39512a']];
     const land = vec3(0.1).toVar(); kinds.reverse().forEach(([e, h]) => { const k = new THREE.Color(h); land.assign(mix(land, vec3(k.r, k.g, k.b), step(t, e))); });
-    const a = r2.mul(3.14), along = p.x.mul(cos(a)).add(p.y.mul(sin(a)));
-    const rows = smoothstep(250, 900, dist).oneMinus().mul(sin(along.mul(0.262)).mul(0.5).add(0.5).pow(24)).mul(0.35);
-    land.mulAssign(broad.x.mul(0.55).add(mid.y.mul(0.45)).add(0.5).mul(rows.oneMinus()));
-    land.assign(mix(land, vec3(0.022, 0.035, 0.012), wood.mul(0.9)));
+    // Worked like the home field: drilled in passes, with a pair of wheel tracks every 24 m and grain at every distance.
+    const a = r2.mul(3.14), ca = cos(a), sa = sin(a), q = vec2(p.x.mul(ca).add(p.y.mul(sa)), p.y.mul(ca).sub(p.x.mul(sa))).toVar(), px = pixelAt(dist, V).toVar(), planted = step(float(0.74), t).mul(step(t, 0.84)).oneMinus().toVar();
+    const cross1 = q.x.add(sin(q.y.mul(0.017).add(r2.mul(40))).mul(0.8)).toVar(), off = fract(cross1.div(24)).sub(0.5).mul(24).abs().sub(0.95).abs(), wide = max(px.mul(0.75), 0.24).toVar();
+    const wheel = smoothstep(wide.mul(0.5), wide.mul(1.2), off).oneMinus().mul(float(0.24).div(wide).pow(0.6)).mul(planted).mul(smoothstep(9, 13, c.edge)).toVar();
+    const pass = hash(uint(floor(cross1.div(3)).add(40000))).sub(0.5).mul(smoothstep(0.5, 2, px).oneMinus()).mul(0.13), blot = fbmMip(vec2(q.x, q.y.mul(0.42)), 27).z.sub(0.5).mul(0.3);
+    const tufts = grain(q, px).mul(smoothstep(0.03, 0.3, V.y).mul(0.6).add(0.4)), turned = smoothstep(11, 12.5, c.edge).oneMinus().mul(0.09);  // the strip where the tractor turned
+    land.mulAssign(broad.x.mul(0.55).add(mid.y.mul(0.45)).add(0.5).mul(wheel.mul(-0.5).add(1)).mul(pass.add(blot).sub(turned).add(1)).mul(tufts.mul(0.4).add(1)).mul(mix(float(1), rollsMip(p), 0.5)));
+    land.assign(mix(land, vec3(0.03, 0.052, 0.016).mul(tufts.mul(0.7).add(mid.y).add(0.5)), wood.mul(0.94)));
     const hedge = min(c.edge, homeEdge(p).sub(5).abs()).toVar(), verge = smoothstep(2.5, 8, hedge.add(mid.x.sub(0.5).mul(5)));
-    land.assign(mix(vec3(0.05, 0.075, 0.022), land, verge));
+    land.assign(mix(vec3(0.05, 0.075, 0.022).mul(tufts.mul(0.5).add(1)), land, verge));
     // Hedge shadows fall away from the sun.
     const cast = U.sunDir.xz.div(max(U.sunDir.y, 0.12)).mul(2.2), shade = smoothstep(1, 5, min(plot(p.add(cast)).edge, homeEdge(p.add(cast)).sub(5).abs())).mul(0.6).add(0.4);
     // The land's own slope to the sun.
@@ -165,8 +169,8 @@ function treeMaterial() {
 export function createTrees() {
   let s = 20011; const r = () => (s = (s * 48271) % 2147483647) / 2147483647, sets = new Map<number, [place: number[], shape: number[]]>();
   // Bushes, distant trees and near trees get different models, each split into sectors so the ones out of view cost nothing.
-  const put = (x: number, z: number, w: number, h: number) => {
-    const d = Math.hypot(x, z), kind = w < 3.3 ? (d < 800 ? 0 : 3) : d < 600 ? 2 : d < 1100 ? 1 : 4, sector = Math.floor((Math.atan2(z, x) / Math.PI + 1) * 8) % 16, key = kind * 100 + sector * 2 + (d < 700 ? 0 : 1);
+  const put = (x: number, z: number, w: number, h: number, plain = false) => {
+    const d = Math.hypot(x, z), kind = w < 3.3 ? (d < 800 ? 0 : 3) : d < 600 && !plain ? 2 : d < 1100 ? 1 : 4, sector = Math.floor((Math.atan2(z, x) / Math.PI + 1) * 8) % 16, key = kind * 100 + sector * 2 + (d < 700 ? 0 : 1);
     const turn = r() * 6.28, hue = r(), tone = r(); if (clearOf(x, z)) return;  // after the draws, so the other trees stay where they are
     if (!sets.has(key)) sets.set(key, [[], []]); const g = sets.get(key)!; g[0].push(x, terrainAt(x, z), z, w); g[1].push(turn, h, hue, tone);
   };
@@ -176,6 +180,14 @@ export function createTrees() {
     const c = plotAt(x, z), gap = Math.sin(x * 0.021 + z * 0.013) * Math.sin(z * 0.017 - 1) > 0.72;
     if (c.wood && c.edge > 4) { if (r() < 0.17) { const w = 4 + r() * 3.4; put(x, z, w, w * (1.0 + r() * 0.35)); } }
     else if (c.edge < 2.4 && !gap) { if (r() < 0.045) { const w = 3.6 + r() * 3.4; put(x, z, w, w * (0.95 + r() * 0.4)); } else if (r() < 0.6) { const w = 1.6 + r() * 1.3; put(x, z, w, w * (0.85 + r() * 0.5)); } }
+  }
+  // The journey flies over the nearer hedges and woods, so fill those in: a bush every few metres, and here and there a tree.
+  for (let i = -300; i < 300; i++) for (let j = -300; j < 300; j++) {
+    const x = (i + r()) * 4, z = (j + r()) * 4, d = x * x + z * z; if (d > 1200 * 1200 || d < 205 * 205) continue;
+    const c = plotAt(x, z); if (c.wood && c.edge > 3) { if (r() < 0.15) { const w = 4.2 + r() * 3.2; put(x, z, w, w * (0.95 + r() * 0.4), true); } continue; }
+    if (c.edge > 1.9 || Math.sin(x * 0.021 + z * 0.013) * Math.sin(z * 0.017 - 1) > 0.72) continue;
+    const [u, v] = cpuToField(x, z); if (Math.max(Math.abs(u), Math.abs(v)) < FIELD_HALF + 9) continue;
+    if (r() < 0.05) { const w = 3.4 + r() * 3.2; put(x, z, w, w * (0.95 + r() * 0.4)); } else { const w = 1.7 + r() * 1.5; put(x, z, w, w * (0.75 + r() * 0.45)); }
   }
   for (let t = 0; t < 4; t++) for (let k = -FIELD_HALF - 5; k < FIELD_HALF + 5; k += 1.5 + r() * 0.8) { // hedge round the home field
     const e = (FIELD_HALF + 5 + (r() - 0.5) * 1.4) * (t < 2 ? 1 : -1), u = t % 2 ? k : e, v = t % 2 ? e : k, cu = u * Math.cos(TURN) - v * Math.sin(TURN), cv = u * Math.sin(TURN) + v * Math.cos(TURN);

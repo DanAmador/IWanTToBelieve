@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu';
 import { uniform, texture, vec2, vec3, float, sin, cos, dot, normalize, mix, smoothstep, max, min, sqrt, pow, exp, clamp, length, fract, floor, step, hash, uint, acos, abs, select, atan, int, mod, log, log2, exp2, dFdx, dFdy } from 'three/tsl';
 import { TURN } from './land';
+export { terrainAt } from './land';
 import { RISE, ROUND, LAYERS, DEEP, TOP, type Patch } from './patch';
 import type { Detail, Float, Pair, V2, V3, V4 } from './types';
 
@@ -104,12 +105,7 @@ export const toField = (p: V2): V2 => vec2(p.x.mul(CT).add(p.y.mul(ST)), p.y.mul
 export const toWorld = (q: V2): V2 => vec2(q.x.mul(CT).sub(q.y.mul(ST)), q.x.mul(ST).add(q.y.mul(CT)));
 export const cpuToField = (x: number, z: number): Pair => [x * CT + z * ST, z * CT - x * ST], cpuToWorld = (u: number, v: number): Pair => [u * CT - v * ST, u * ST + v * CT];
 
-// Written once for the CPU (cameras, culling, trees) and once for the GPU. Keep the two in step.
-export const terrainAt = (x: number, z: number) => {
-  const far = Math.min(1, Math.max(0, (Math.hypot(x, z) - 260) / 1500));
-  return 1.9 * Math.sin(x * 0.017 + 1) * Math.cos(z * 0.014) + 0.6 * Math.sin(x * 0.036 + z * 0.027)
-    + far * far * (3 - 2 * far) * (58 + 44 * Math.sin(x * 0.0024 + 2) * Math.cos(z * 0.0021 + 0.4) + 19 * Math.sin(x * 0.0061 - z * 0.0047) + 5 * Math.sin(x * 0.013 + z * 0.011));
-};
+// The CPU's copy is in land.ts. Keep the two in step.
 export const terrain = (p: V2): Float => {
   const far = clamp(length(p).sub(260).div(1500), 0, 1);
   return sin(p.x.mul(0.017).add(1)).mul(cos(p.y.mul(0.014))).mul(1.9).add(sin(p.x.mul(0.036).add(p.y.mul(0.027))).mul(0.6))
@@ -246,8 +242,9 @@ export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1),
 export const SKY_W = 64, SKY_H = 64;
 export const skyTex = new THREE.DataTexture(new Uint16Array(SKY_W * SKY_H * 4), SKY_W, SKY_H, THREE.RGBAFormat, THREE.HalfFloatType);
 skyTex.magFilter = skyTex.minFilter = THREE.LinearFilter;
-export const skyColour = (dir: V3): V3 => {
-  const flat = dir.xz.div(max(length(dir.xz), 0.0001)), az = acos(clamp(dot(flat, U.skySun), -1, 1)).div(Math.PI);
+// `spread` below 1 evens the light out round the compass.
+export const skyColour = (dir: V3, spread: Float = float(1)): V3 => {
+  const flat = dir.xz.div(max(length(dir.xz), 0.0001)), az = acos(clamp(dot(flat, U.skySun).mul(spread), -1, 1)).div(Math.PI);
   return texture(skyTex, vec2(az.mul((SKY_W - 1) / SKY_W).add(0.5 / SKY_W), sqrt(max(dir.y, 0)).mul((SKY_H - 1) / SKY_H).add(0.5 / SKY_H))).level(0 as never).rgb;
 };
 // Haze thins slowly with height. Mist lies in the low ground and thins fast, so hills and tree tops stand clear of it.
@@ -255,7 +252,8 @@ export const withHaze = (c: V3, ray: V3, dist: Float, y: Float): V3 => {
   const d = normalize(ray), low = exp(max(y, 0).mul(-0.012)).mul(0.6).add(0.4), deep = 11, drop = U.eye.y.sub(y);
   const here = exp(max(y, -4).div(-deep)), between = select(abs(drop).lessThan(0.5), here, here.sub(exp(max(U.eye.y, -4).div(-deep))).mul(deep).div(drop));
   const veil = dist.mul(U.haze).mul(low).add(max(dist.sub(12), 0).mul(U.mist).mul(between));
-  return mix(skyColour(vec3(d.x, max(d.y, 0.012), d.z)), c, exp(veil.negate()));
+  // The glow round a low sun belongs to the far air. Looking down through a little of it, compass directions crowd together and it would stand there like a wall.
+  return mix(skyColour(vec3(d.x, max(d.y, 0.012), d.z), smoothstep(0.03, 0.42, d.y.negate()).mul(0.85).oneMinus()), c, exp(veil.negate()));
 };
 // Vector field view: hue is the lay direction, bands are the fall time.
 export const fieldColour = (f: V4): V3 => {

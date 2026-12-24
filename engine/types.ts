@@ -88,7 +88,8 @@ export type Tuned = Partial<Record<CropId, Partial<Look>>>;
 export interface Actions {
   progress(v: number): void; play(): void; sun(v: number): void; wind(v: number): void; map(): void;
   crop(id: CropId): Promise<void>; shape(id: FormationId): Promise<void>; mode(m: Mode): void;
+  journey(): void; explore(): void; onward(): void;
   tune<K extends keyof Look>(k: K, v: Look[K]): void; reset(): void; copy(): string;
 }
 /** What the page can ask of the interface. */
-export interface UI { redraw(): void; stats(text: string): void; tick(dt: number): void; values(v: Look): void; sync(): void }
+export interface UI { redraw(): void; stats(text: string): void; tick(dt: number): void; values(v: Look): void; sync(): void; /** Shows a formation's name in large, or nothing. */ caption(id: FormationId | null): void; riding(on: boolean): void; /** Whether a panel is open. */ busy(): boolean }

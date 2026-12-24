@@ -208,6 +208,16 @@ Original order, still valid from step 2:
 
 Later, each with its own design: a few dozen formations; traced archive (if permitted); the editor with share links, which writes the same recipes.
 
+## The journey
+
+The owner asked for a page that loads and simply travels from one crop circle to the next, seamlessly. It is what the page now opens with; everything else is one press or one drag away.
+
+- **One field, no cuts.** The camera flies on over the crop, over the hills and round in a wide turn, and the next formation and crop take the field while it is out of view. `engine/journey.ts` checks the real view before each change and waits over the present field until the next one is ready.
+- **The flight** (`engine/tour.ts`) is a list of poses two seconds apart, smoothed by a cubic B-spline, so speed and turning never jump. It is plain maths, and the tests fly all 24 crossings in three screen shapes.
+- **The day moves on** from stop to stop, always forwards, through dusk, moonlight and dawn. From -0.2 to 0 is the end of the night that 1 to 1.2 begins.
+- **Taking over:** dragging, scrolling or a movement key keeps the same view and hands over the camera. It carries on after 25 seconds without a touch, unless the person chose Explore or used a control. People who ask for less motion get a still view and a button.
+- **Order and time of day** of the stops are in `STOPS`.
+
 ## Checking it works
 
 - Automated tests: recipe validation, compiled geometry (such as 409 circles for Milk Hill), overlap and `stand` rules, and fall time at sample points.

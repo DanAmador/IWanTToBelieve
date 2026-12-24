@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
-    "test": "esbuild test/field.test.ts test/patch.test.ts --bundle --platform=node --format=esm --outdir=.cache/test --out-extension:.js=.mjs --log-level=warning && node --test .cache/test/field.test.mjs .cache/test/patch.test.mjs",
+    "test": "esbuild test/field.test.ts test/patch.test.ts test/tour.test.ts --bundle --platform=node --format=esm --outdir=.cache/test --out-extension:.js=.mjs --log-level=warning && node --test .cache/test/field.test.mjs .cache/test/patch.test.mjs .cache/test/tour.test.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "check": "npm run typecheck && npm test && npm run build",

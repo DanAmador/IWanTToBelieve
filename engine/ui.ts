@@ -60,10 +60,11 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
   $('play').onclick = () => on.play();
 
   // ---- The sun's path. Left horizon is sunrise, right is sunset, and below that is moonlight.
+  const hour = () => state.sun < -0.1 ? 'Moonlight' : state.sun < 0 ? 'Dawn' : TIMES.find(([t]) => state.sun <= t)![1];
   const sky = $<SVGSVGElement>('sun'), C: Pair = [104, 98], SR = 80;
   const place = (t: number): Pair => { const a = Math.PI * (1 - t); return [C[0] + Math.cos(a) * SR, C[1] - Math.sin(a) * SR]; };
   const sunSync = slider(sky, {
-    min: 0, max: 1.2, step: 0.01, get: () => state.sun, set: v => on.sun(v), text: () => TIMES.find(([t]) => state.sun <= t)![1],
+    min: 0, max: 1.2, step: 0.01, get: () => state.sun, set: v => on.sun(v), text: () => hour(),
     read(e) { const b = sky.getBoundingClientRect(), k = 216 / b.width, a = Math.atan2(C[1] - (e.clientY - b.top) * k, (e.clientX - b.left) * k - C[0]) / Math.PI; return clamp(1 - (a < -0.5 ? 1 : a), 0, 1.2); },
   });
   $('wind').addEventListener('input', e => on.wind(+(e.target as HTMLInputElement).value));
@@ -104,14 +105,31 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
     setTimeout(() => { $('copy').textContent = 'Copy my settings'; }, 1600);
   };
 
+  // ---- The journey: everything steps aside but the name of the place, and two buttons.
+  $('explore').onclick = () => { on.explore(); $('resume').focus({ preventScroll: true }); }; $('next').onclick = () => on.onward(); $('resume').onclick = () => { panel(false); list(false); on.journey(); };
+  let named: FormationId | null = null;
+  const caption = (id: FormationId | null) => {
+    if (id === named) return; named = id; const f = id === null ? undefined : formations[id]; $('caption').classList.toggle('on', !!f); if (!f) return;
+    $('c-name').textContent = f.name; $('c-where').textContent = f.facts ? `${f.facts.place}, ${f.facts.county === f.facts.place ? '' : f.facts.county + ', '}${f.facts.country}` : ''; $('c-when').textContent = f.facts ? `${day(f.facts)}, ${size(f.facts)}` : '';
+  };
+  // A tap that only brings the faded buttons back must not press them.
+  let veiled = false; addEventListener('pointerdown', () => { const c = document.body.classList; veiled = c.contains('riding') && c.contains('quiet'); }, true);
+  $('ride').addEventListener('click', e => { if (veiled && e.detail) e.stopPropagation(); veiled = false; }, true);
+  let opened = false;
+  const riding = (go: boolean) => {
+    document.body.classList.toggle('riding', go); wake(); $('resume').hidden = go;
+    if (go && !opened) { opened = true; if (state.progress === 0) { $('opening').classList.add('on'); setTimeout(() => $('opening').classList.remove('on'), 6500); } } else $('opening').classList.remove('on');
+  };
+
   // ---- Step aside when nobody is using the controls.
   let idle = 0; const wake = () => { idle = 0; document.body.classList.remove('quiet'); };
   for (const t of ['pointermove', 'pointerdown', 'keydown', 'focusin', 'wheel']) addEventListener(t, wake, { passive: true });
 
   return {
+    caption, riding, busy: () => !$('panel').hidden || !$('list').hidden || idle < 25,
     redraw() { drawn = -1; },
     stats: t => { $('stats').textContent = t; },
-    tick(dt) { idle += dt; if (idle > 15 && $('panel').hidden && $('list').hidden && !document.activeElement?.matches(':focus-visible')) document.body.classList.add('quiet'); },
+    tick(dt) { idle += dt; if (idle > (document.body.classList.contains('riding') ? 5 : 15) && $('panel').hidden && $('list').hidden && !document.activeElement?.matches(':focus-visible')) document.body.classList.add('quiet'); },
     values(v) { for (const [k] of [...TUNE, ...COLOURS]) ($('t-' + k) as { value?: string | number }).value = v[k]; },
     sync() {
       const now = [state.progress, state.playing, state.sun, state.wind, state.crop, state.next, state.shape, state.nextShape, state.mode, state.map].join(); if (now === shown && drawn >= 0) return; shown = now;
@@ -122,8 +140,8 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
         ctx.putImageData(img, 0, 0);
         (arc.style as { strokeDashoffset: string | number }).strokeDashoffset = round * (1 - p); const a = p * 2 * Math.PI; knob.setAttribute('cx', 80 + Math.sin(a) * R); knob.setAttribute('cy', 80 - Math.cos(a) * R);
       }
-      const [x, y] = place(state.sun); $('disc').setAttribute('cx', x); $('disc').setAttribute('cy', y); ($('disc').dataset as Record<string, unknown>).night = state.sun > 1.08;
-      $('time').textContent = TIMES.find(([t]) => state.sun <= t)![1]; if (document.activeElement !== $('wind')) ($('wind') as { value?: string | number }).value = state.wind;
+      const [x, y] = place(state.sun); $('disc').setAttribute('cx', x); $('disc').setAttribute('cy', y); ($('disc').dataset as Record<string, unknown>).night = state.sun > 1.08 || state.sun < -0.08;
+      $('time').textContent = hour(); if (document.activeElement !== $('wind')) ($('wind') as { value?: string | number }).value = state.wind;
       dialSync(); sunSync();
       for (const b of $<Buttons>('crops').children) b.setAttribute('aria-pressed', b.dataset.crop === (state.next ?? state.crop));
       for (const b of $<Buttons>('shapes').children) b.setAttribute('aria-pressed', b.dataset.shape === (state.nextShape ?? state.shape)); tell();

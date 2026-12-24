@@ -13,6 +13,7 @@ import { Crop } from './crop';
 import { createGround, createCanopy, createTrees, createSky, createMotes, createBirds } from './world';
 import { setSky } from './atmosphere';
 import { Cameras } from './cameras';
+import { Journey } from './journey';
 import { createUI } from './ui';
 import type { Actions, AirView, BakedMap, CropId, CropSpec, FormationId, Look, Mode, Pair, Plan, State, Tuned, WalkView } from './types';
 
@@ -22,7 +23,7 @@ interface Saved { state?: Partial<State>; tuned?: Tuned; walk?: WalkView; air?: 
 interface Jump { power?: number; shape?: FormationId; crop?: CropId; state?: Partial<State>; mode?: Mode; air?: Partial<AirView>; walk?: Partial<WalkView> }
 /** For debugging: `hold` stops the automatic quality, `slow` multiplies the measured frame cost. */
 interface Lab {
-  cams: Cameras; crop: Crop; renderer: THREE.WebGPURenderer; U: typeof U; on: Actions; state: State; hold?: boolean; fixedLast?: boolean; slow?: number;
+  cams: Cameras; journey: Journey; crop: Crop; renderer: THREE.WebGPURenderer; U: typeof U; on: Actions; state: State; hold?: boolean; fixedLast?: boolean; slow?: number;
   frame(now: number, fixed?: number): void; set(o: Jump): void;
 }
 /** Hot reloading, when the page's host offers it. */
@@ -78,7 +79,7 @@ async function start(saved: Saved = {}) {
 
   // Front to back, so what the crop covers is never shaded.
   const sky = createSky(), motes = createMotes(); [crop, createCanopy(), createTrees(), createBirds(), createGround(), sky, motes].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
-  const cams = new Cameras(camera, canvas), stand = (id: FormationId) => { const a = FORMATIONS[id].air, up = innerWidth > innerHeight ? a.dist * 0.07 : 0; Object.assign(cams.air, a, { dist: a.dist * Math.max(1.08, 0.72 * innerHeight / innerWidth), x: a.x + Math.sin(a.yaw) * up, z: a.z + Math.cos(a.yaw) * up }); Object.assign(cams.walk, FORMATIONS[id].walk); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
+  const cams = new Cameras(camera, canvas), framed = (id: FormationId): AirView => { const a = FORMATIONS[id].air; return { ...a, dist: a.dist * Math.max(1.08, 0.72 * innerHeight / innerWidth) }; }, stand = (id: FormationId) => { const a = framed(id), up = innerWidth > innerHeight ? FORMATIONS[id].air.dist * 0.07 : 0; Object.assign(cams.air, a, { x: a.x + Math.sin(a.yaw) * up, z: a.z + Math.cos(a.yaw) * up }); Object.assign(cams.walk, FORMATIONS[id].walk); const d = cams.airNow.yaw - a.yaw; cams.airNow.yaw = a.yaw + Math.atan2(Math.sin(d), Math.cos(d)); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
   const pipeline = new THREE.RenderPipeline(renderer), shot = pass(scene, camera, { samples: 4, resolveDepthBuffer: false, storeMultisampledColorBuffer: false, storeMultisampledDepthBuffer: false }), c = shot.getTextureNode();
   const edge = smoothstep(0.35, 0.95, uv().sub(0.5).mul(1.15).length()), glow = bloom(c, 0.16, 0.65, 1.2), lit = c.rgb.add(glow.rgb).mul(edge.mul(0.3).oneMinus());
   // Grade: a little more colour, warm lights over cool shadows. By moonlight, less colour and a blue cast.
@@ -88,7 +89,7 @@ async function start(saved: Saved = {}) {
   pipeline.outputColorTransform = false; const dots = uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(8192)));
   const noise = hash(dots).add(hash(dots.add(uint(77777777)))).sub(1).div(255); pipeline.outputNode = vec4(renderOutput(vec4(graded, 1)).rgb.add(noise), 1);
 
-  let grow = 0, exposure = 0, target = 1;
+  let grow = 0, exposure = 0, target = 1, suits = 0;
   // Pictures of each crop for the distance, drawn on another thread: a coarse set at once, the full one some seconds later.
   const patches: Partial<Record<CropId, { tex: THREE.DataArrayTexture; metres: Pair }>> = {}, wanted = new Set<string>();
   const keep = (id: CropId, p: Patch) => { patches[id]?.tex.dispose(); const tex = patchTexture(p); renderer.initTexture(tex); patches[id] = { tex, metres: p.metres }; if (state.crop === id) setPatch(tex, p.metres); };
@@ -113,17 +114,18 @@ async function start(saved: Saved = {}) {
   const address = () => { if (asked() !== state.shape) history.replaceState(null, '', '#/' + state.shape); };
   let picks = 0; // crops the person has chosen
   const on: Actions = {
-    progress(v) { state.progress = v; state.playing = false; cams.idle = 0; },
-    play() { if (!state.playing && state.progress >= 1) state.progress = 0; state.playing = !state.playing; },
-    sun(v) { state.sun = v; cams.idle = 0; }, wind(v) { state.wind = v; cams.idle = 0; }, map() { state.map = !state.map; },
-    crop(id) { picks++; return wear(id); },
+    progress(v) { journey.leave(false); state.progress = v; state.playing = false; cams.idle = 0; },
+    journey() { journey.resume(); }, explore() { journey.leave(false); }, onward() { journey.onward(); },
+    play() { journey.leave(false); if (!state.playing && state.progress >= 1) state.progress = 0; state.playing = !state.playing; },
+    sun(v) { journey.leave(false); state.sun = v; cams.idle = 0; }, wind(v) { journey.leave(false); state.wind = v; cams.idle = 0; }, map() { journey.leave(false); state.map = !state.map; },
+    crop(id) { journey.leave(false); picks++; return wear(id); },
     // The old field stays until the new one is ready. A real formation starts in the crop it was found in,
     // unless the person picks another while they wait.
     async shape(id) {
-      state.nextShape = id; const before = picks; await prepare(id); if (state.nextShape !== id) return; if (state.shape === id) return address();
+      journey.leave(false); state.nextShape = id; const before = picks; await prepare(id); if (state.nextShape !== id) return; if (state.shape === id) return address();
       show(id); const found = FORMATIONS[id].facts?.crop; if (found && picks === before) wear(found);
     },
-    mode(m) { if (m === 'walk') countEvent('believe-walk'); state.mode = m; cams.setMode(m); },
+    mode(m) { journey.leave(false); if (m === 'walk') countEvent('believe-walk'); state.mode = m; cams.setMode(m); },
     tune(k, v) { (tuned[state.crop] ??= {})[k] = v; dress(); }, reset() { delete tuned[state.crop]; dress(); },
     copy: () => 'Field settings: ' + JSON.stringify({ crop: state.crop, sun: +state.sun.toFixed(3), wind: state.wind, changes: tuned }),
   };
@@ -131,6 +133,15 @@ async function start(saved: Saved = {}) {
     state.shape = state.nextShape = id; shape(id); stand(id); state.progress = 1; state.playing = false; dress(); ui.redraw();
     address();
   }
+  const journey = new Journey({
+    state, cams, camera, view: framed,
+    async prepare(id) {
+      const found = FORMATIONS[id].facts?.crop ?? 'wheat'; await prepare(id); await ready(found); draw(found, true); draw(found, false);
+      for (let i = 0; i < 60 && artist && !patches[found]; i++) await new Promise(r => setTimeout(r, 200));  // its pictures for the distance
+    },
+    swap(id) { const found = FORMATIONS[id].facts?.crop ?? 'wheat'; show(id); state.nextShape = undefined; if (state.crop !== found) { state.crop = found; crop.use(found, CROPS[found]); picture(found); } state.next = found; dress(); grow = 1; },
+    changed(riding) { ui.riding(riding); }, caption(id) { ui.caption(id); },
+  });
   addEventListener('hashchange', () => { const id = asked() ?? (/^#?\/?$/.test(location.hash) ? FIRST : undefined); if (id) on.shape(id); else address(); });
   if (location.hash) address();
   const ui = createUI({ crops: CROPS, formations: FORMATIONS, plan, state, on });
@@ -182,8 +193,9 @@ async function start(saved: Saved = {}) {
     }
     const dt = fixed ?? Math.min((now - last) / 1000, 0.1); if (fixed === undefined) { if (now - last < 900) ms += (Math.min(now - last, 400) - ms) * 0.05; last = now; }  // hidden windows are called once a second: that is not a slow computer
     fit(); clock += dt; grow = Math.min(1, grow + dt / 1.5);
+    journey.update(dt, ui.busy());
     if (state.playing) { state.progress = Math.min(1, state.progress + dt / FORMATIONS[state.shape].seconds); if (state.progress >= 1) state.playing = false; }
-    const e = setSky(state.sun); if (e) target = e; exposure = exposure ? exposure + (target - exposure) * Math.min(1, dt * 5) : target; renderer.toneMappingExposure = U.exposure.value = exposure * spec().exposure;
+    const e = setSky(state.sun); if (e) target = e; exposure = exposure ? exposure + (target - exposure) * Math.min(1, dt * 5) : target; suits = suits ? suits + (spec().exposure - suits) * Math.min(1, dt * 1.5) : spec().exposure; renderer.toneMappingExposure = U.exposure.value = exposure * suits;
     glow.threshold.value = 1.2 / U.exposure.value; glow.smoothWidth.value = 0.6 / U.exposure.value;  // only what looks bright glows
     U.progress.value = state.progress; U.time.value = clock; U.wind.value = state.wind; U.debug.value += ((state.map ? 1 : 0) - U.debug.value) * Math.min(1, dt * 6);
     U.height.value = spec().height * look().height * (0.4 + 0.6 * (1 - (1 - grow) ** 3));
@@ -213,8 +225,10 @@ async function start(saved: Saved = {}) {
     if (tick % 20 === 0) ui.stats(`${gpu ? 'WebGPU' : 'WebGL2'}, ${Math.round(1000 / ms)} frames a second${resting ? ' (resting)' : ''}${gpuMs ? `, ${gpuMs.toFixed(1)} ms each on the GPU` : ''}. ${Math.round(crop.stats.plants / 1000)}k plants, ${(crop.stats.triangles / 1e6).toFixed(1)}M triangles, detail ${Math.round(power * 100)}%, sharpness ${Math.round(sharp * 100)}%.`);
   }
   // For checks: jump to a state and settle there.
-  self.lab = { cams, crop, renderer, U, frame, on, state, set(o) { if (o.shape && o.shape !== state.shape && maps.has(o.shape)) show(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); picture(o.crop); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); if (o.power !== undefined) power = eased = o.power; grow = 1; exposure = 0; cams.idle = -1e9; } };
-  frame(performance.now(), 0); await renderer.setAnimationLoop(t => frame(t));
+  self.lab = { cams, journey, crop, renderer, U, frame, on, state, set(o) { journey.leave(false); cams.hold = 0; suits = 0; if (o.shape && o.shape !== state.shape && maps.has(o.shape)) show(o.shape); if (o.crop && o.crop !== state.crop) { state.crop = state.next = o.crop; crop.use(o.crop, CROPS[o.crop]); picture(o.crop); dress(); } Object.assign(state, o.state); if (o.state?.map !== undefined) U.debug.value = o.state.map ? 1 : 0; if (o.mode) { on.mode(o.mode); cams.blend = o.mode === 'walk' ? 1 : 0; } if (o.air) { Object.assign(cams.air, o.air); Object.assign(cams.airNow, o.air); } if (o.walk) Object.assign(cams.walk, o.walk); if (o.power !== undefined) power = eased = o.power; grow = 1; exposure = 0; cams.idle = -1e9; } };
+  frame(performance.now(), 0);  // slow the first time, so the opening waits for it
+  if (!saved.state && cams.drift) journey.open();  // not for people who have asked for less motion
+  await renderer.setAnimationLoop(t => frame(t));
   getReady();
   const l = document.getElementById('loading')!; l.classList.add('done'); setTimeout(() => l.remove(), 900);
 }

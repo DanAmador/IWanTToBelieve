@@ -1,6 +1,7 @@
 // Air: orbit a point on the field. Walk: eye height in the crop. Moving between them glides.
 import * as THREE from 'three/webgpu';
 import { terrainAt, FIELD_HALF, cpuToField, cpuToWorld } from './shared';
+import type { Pose } from './tour';
 import type { AirView, Mode, Pair, WalkView } from './types';
 const clamp = THREE.MathUtils.clamp;
 
@@ -13,6 +14,8 @@ function level(air: THREE.Quaternion, walk: WalkView, t: number) {
 export class Cameras {
   camera: THREE.PerspectiveCamera; el: HTMLElement; mode: Mode; idle: number; drift: boolean;
   air: AirView; airNow: AirView; walk: WalkView; blend: number; bob: number;
+  /** The journey's camera, how much of it is used, and in how many seconds it lets go. */
+  ride: (Pose & { roll: number }) | null = null; hold = 0; release = 1; riding = false;
   keys: Set<string>; stick: { x: number; y: number }; pointers: Map<number, Pair>;
   constructor(camera: THREE.PerspectiveCamera, el: HTMLElement) {
     this.camera = camera; this.el = el; this.mode = 'air'; this.idle = 0; this.drift = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -49,9 +52,10 @@ export class Cameras {
   }
   setMode(m: Mode) { this.mode = m; this.idle = 0; }
   update(dt: number) {
-    this.idle += dt;
+    this.idle += dt; if (!this.riding) this.hold = Math.max(0, this.hold - dt / this.release);
     const k = 1 - Math.exp(-dt * 7), key = (a: string, b: string) => (this.keys.has(a) || this.keys.has(b) ? 1 : 0);
     let fwd = key('KeyW', 'ArrowUp') - key('KeyS', 'ArrowDown') - this.stick.y, side = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft') + this.stick.x;
+    if (fwd || side) this.idle = 0;
     if (this.mode === 'air') {
       if (this.drift && this.idle > 2.5 && !this.pointers.size) this.air.yaw += dt * 0.035;
       if (fwd || side) this.pan(-side * dt * 520, fwd * dt * 520);
@@ -68,7 +72,12 @@ export class Cameras {
     airPos.y = Math.max(airPos.y, terrainAt(airPos.x, airPos.z) + 1.5);
     const airQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(airPos, new THREE.Vector3(a.x, up + 0.4, a.z), new THREE.Vector3(0, 1, 0)));
     const walkPos = new THREE.Vector3(w.x, terrainAt(w.x, w.z) + 1.7 + Math.sin(this.bob) * 0.022, w.z);
-    this.camera.position.lerpVectors(airPos, walkPos, t); this.camera.quaternion.copy(level(airQ, w, t)); this.camera.updateMatrixWorld();
+    this.camera.position.lerpVectors(airPos, walkPos, t); this.camera.quaternion.copy(level(airQ, w, t)); 
+    if (this.ride && this.hold > 0) {
+      const r = this.ride, h = this.hold * this.hold * (3 - 2 * this.hold), p = this.camera.position.lerp(new THREE.Vector3(r.x, r.y, r.z), h);
+      this.camera.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(r.pitch, r.yaw, r.roll, 'YXZ')), h); p.y = Math.max(p.y, terrainAt(p.x, p.z) + 1.5);
+    }
+    this.camera.updateMatrixWorld();
     return t;
   }
 }
