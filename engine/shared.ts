@@ -18,7 +18,7 @@ export const U = {
   sunDir: v3(0, 1, 0), sunCol: col('#fff'), ambCol: col('#fff'), skySun: uniform(new THREE.Vector2(1, 0)), night: uniform(0), haze: uniform(0.00042), mist: uniform(0), exposure: uniform(1), clouds: uniform(0.5),
   soil: col('#4b3626'),
   // View
-  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), near: uniform(1), last: uniform(new THREE.Vector2(3.2, 1.5)), patch: uniform(new THREE.Vector2(3, 3)), match: v3(1, 1, 0), speckle: uniform(new THREE.Vector2(0.5, 0.42)), debug: uniform(0),
+  walker: v3(0, 0, 0), eye: v3(0, 0, 0), pixel: uniform(0.001), range: uniform(12), near: uniform(1), last: uniform(new THREE.Vector2(3.2, 1.5)), fringe: uniform(new THREE.Vector2(1.2, 2.2)), patch: uniform(new THREE.Vector2(3, 3)), match: v3(1, 1, 0), speckle: uniform(new THREE.Vector2(0.5, 0.42)), debug: uniform(0),
 };
 
 // ---- Noise -------------------------------------------------------------------------------------
@@ -124,6 +124,16 @@ const HEADLAND = 12;
 export const tramline = (q: V2, soft: Float = float(0)): Float => {
   const track = (d: Float) => smoothstep(float(0.15).sub(soft), soft.add(0.26), d.abs().sub(0.95).abs()), inside = float(FIELD_HALF - HEADLAND).sub(max(q.x.abs(), q.y.abs()));
   return min(max(track(fract(q.x.add(steered(q.y)).add(U.tramShift).div(U.tramGap)).sub(0.5).mul(U.tramGap)), step(inside, 0)), track(inside));
+};
+// Whether a plant stands beside a tractor line: within `wide` metres of either wheel track.
+export const besideTrack = (q: V2, wide: Float): Float => {
+  const near = (d: Float) => step(d.abs().sub(0.95).abs(), wide.add(0.2)), inside = float(FIELD_HALF - HEADLAND).sub(max(q.x.abs(), q.y.abs())).toVar();
+  return max(near(fract(q.x.add(steered(q.y)).add(U.tramShift).div(U.tramGap)).sub(0.5).mul(U.tramGap)).mul(step(0, inside)), near(inside));
+};
+/** The same for the CPU: whether a box in field coordinates may hold plants beside a tractor line. */
+export const trackIn = (x: number, z: number, w: number, d: number, wide: number) => {
+  const gap = U.tramGap.value, half = w / 2 + 1.15 + wide + d * 0.011, y = z + d / 2, u = x + w / 2 + Math.sin(y * 0.021) * 0.5 + Math.sin(y * 0.063 + 1) * 0.16 + U.tramShift.value, off = Math.abs(((u / gap) % 1 + 1) % 1 - 0.5) * gap;
+  const edge = FIELD_HALF - HEADLAND, far = Math.max(Math.abs(x), Math.abs(x + w), Math.abs(z), Math.abs(z + d)); return off < half || far > edge - 1.2 - wide;
 };
 export const inField = (q: V2): Float => smoothstep(FIELD_HALF - 0.6, FIELD_HALF, max(q.x.abs(), q.y.abs())).oneMinus();
 

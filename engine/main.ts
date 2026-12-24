@@ -67,15 +67,16 @@ async function start(saved: Saved = {}) {
     return promise;
   }
   const props = createProps(); scene.add(props);  // sets its own drawing order
+  const crop = new Crop();
   function shape(id: FormationId) {
     const m = maps.get(id)!; maps.delete(id); maps.set(id, m);  // most recent last
-    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N; props.visit(plan);
+    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N; props.visit(plan); crop.outline(plan);
     for (const [old, { tex }] of maps) if (maps.size > KEEP && old !== id) { maps.delete(old); tex.dispose(); }
   }
   await prepare(state.shape); shape(state.shape);
 
   // Front to back, so what the crop covers is never shaded.
-  const crop = new Crop(), sky = createSky(), motes = createMotes(); [crop, createCanopy(), createTrees(), createBirds(), createGround(), sky, motes].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
+  const sky = createSky(), motes = createMotes(); [crop, createCanopy(), createTrees(), createBirds(), createGround(), sky, motes].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
   const cams = new Cameras(camera, canvas), stand = (id: FormationId) => { const a = FORMATIONS[id].air, up = innerWidth > innerHeight ? a.dist * 0.07 : 0; Object.assign(cams.air, a, { dist: a.dist * Math.max(1.08, 0.72 * innerHeight / innerWidth), x: a.x + Math.sin(a.yaw) * up, z: a.z + Math.cos(a.yaw) * up }); Object.assign(cams.walk, FORMATIONS[id].walk); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
   const pipeline = new THREE.RenderPipeline(renderer), shot = pass(scene, camera, { samples: 4, resolveDepthBuffer: false, storeMultisampledColorBuffer: false, storeMultisampledDepthBuffer: false }), c = shot.getTextureNode();
   const edge = smoothstep(0.35, 0.95, uv().sub(0.5).mul(1.15).length()), glow = bloom(c, 0.16, 0.65, 1.2), lit = c.rgb.add(glow.rgb).mul(edge.mul(0.3).oneMinus());
@@ -151,6 +152,12 @@ async function start(saved: Saved = {}) {
     settled = true;
   }
 
+  // What a frame costs the graphics chip: its longest pass, which is the field itself. Adding the passes up, as Three.js does,
+  // counts the same moment many times on chips that overlap them, as Apple's do, and a fast computer then looks hopelessly slow.
+  function longestPass(r: THREE.WebGPURenderer): number {
+    const pool = (r.backend as unknown as { timestampQueryPool?: { render?: { timestamps?: Map<string, number> } } }).timestampQueryPool?.render?.timestamps; if (!pool?.size) return r.info.render.timestamp;
+    let frame = -1, most = 0; for (const [id, t] of pool) { const f = Number(id.slice(id.lastIndexOf(':f') + 2)); if (f > frame) { frame = f; most = 0; } if (f === frame && t > most) most = t; } return most;
+  }
   let W = 0, H = 0, ratio = 0, gpuMs = 0, asking = false, last = performance.now(), ms = 16, clock = 40, tick = 0, power = 1, eased = 1, sharp = 1, judged = 0, turned = 0, settled = false, dropped = 0, wait = 4000;
   const fit = () => {
     const w = innerWidth, h = innerHeight; const r = Math.min(devicePixelRatio, 1.5, Math.sqrt(3.7e6 / (w * h))) * sharp; if (w === W && h === H && r === ratio) return; W = w; H = h; ratio = r;
@@ -185,13 +192,13 @@ async function start(saved: Saved = {}) {
     U.pixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / (H * renderer.getPixelRatio());
     // More plants per metre from the air, where few are on screen at once.
     eased += (power - eased) * (fixed === undefined ? Math.min(1, dt * 1.5) : 1);  // so the crop never thins in a jump
-    U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.5 + 0.5 * eased); U.near.value = CROPS[state.crop].reach * (0.45 + 0.55 * eased);
+    U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.6 + 0.4 * eased); U.near.value = CROPS[state.crop].reach * (0.45 + 0.55 * eased); U.fringe.value.set(1.2, 2 / (0.6 + 0.4 * eased));  // edges reach as far at any detail
     if (!self.lab?.fixedLast) U.last.value.set(reachOf.x / (0.65 + 0.35 * eased), reachOf.y);  // seen from low down, less detail means fewer, wider plants and not that they end nearer by. From above, the pictures must close before the plants thin out
     // One dial, `power`, sets density, how far full detail reaches, and sharpness. Twice a second it moves in proportion
     // to how far the frame cost is from the budget, so a slow machine settles in a second or two. Uses the GPU's own
     // timing where there is one, because a capped frame rate looks just like a slow computer otherwise.
     if (fixed === undefined && ++tick > 20 && !document.hidden && !self.lab.hold && (gpuMs || settled) && !resting && now - judged > 500) {
-      judged = now; const cost = (gpuMs || (ms > Math.max(12, 1.4 * every * beat) ? ms : 7)) * (self.lab.slow ?? 1), off = Math.log(10 / cost);
+      judged = now; const cost = (gpuMs || (ms > Math.max(12, 1.4 * every * beat) ? ms : 7)) * (self.lab.slow ?? 1), off = Math.log(13 / cost);
       // Without GPU timing all we can see is missed frames: after each drop, wait twice as long before trying more again.
       if (!gpuMs && off < -0.12 && power > 0) { if (now - dropped > 3000) wait = Math.min(wait * 2, 120000); dropped = now; }
       if (off < -0.12 || (off > 0.25 && (gpuMs || now - dropped > wait))) power = THREE.MathUtils.clamp(power + THREE.MathUtils.clamp(off * 0.45, -0.4, 0.06), 0, 1);
@@ -201,7 +208,7 @@ async function start(saved: Saved = {}) {
     sky.position.copy(eye); crop.update(camera, renderer.coordinateSystem);
     renderer.setRenderTarget(null);  // compiling in the background can leave another target set (Three.js 0.187)
     pipeline.render(); ui.sync(); ui.tick(dt);
-    if (gpu && !asking && tick % 3 === 0) { asking = true; renderer.resolveTimestampsAsync('render').then(() => { const t = renderer.info.render.timestamp; if (t > 0) gpuMs = gpuMs ? gpuMs + (t - gpuMs) * 0.3 : t; }, () => {}).finally(() => { asking = false; }); }
+    if (gpu && !asking && tick % 3 === 0) { asking = true; renderer.resolveTimestampsAsync('render').then(() => { const t = longestPass(renderer); if (t > 0) gpuMs = gpuMs ? gpuMs + (t - gpuMs) * 0.3 : t; }, () => {}).finally(() => { asking = false; }); }
     if (tick % 20 === 0) ui.stats(`${gpu ? 'WebGPU' : 'WebGL2'}, ${Math.round(1000 / ms)} frames a second${resting ? ' (resting)' : ''}${gpuMs ? `, ${gpuMs.toFixed(1)} ms each on the GPU` : ''}. ${Math.round(crop.stats.plants / 1000)}k plants, ${(crop.stats.triangles / 1e6).toFixed(1)}M triangles, detail ${Math.round(power * 100)}%, sharpness ${Math.round(sharp * 100)}%.`);
   }
   // For checks: jump to a state and settle there.

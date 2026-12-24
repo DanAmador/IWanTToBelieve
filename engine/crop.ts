@@ -4,11 +4,15 @@
 // when a tile changes level.
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, varyingProperty, uint, float, vec2, vec3, vec4, hash, mix, smoothstep, step, exp2, distance, length, normalize, cross, dot, sin, cos, max, min, radians, select, sign, abs, atan, floor, fract, log2, If, cameraProjectionMatrix, cameraViewMatrix, Discard } from 'three/tsl';
-import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour, steered, drilled, clumps, lastPlants, ragged, rolls, RAGGED } from './shared';
+import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toWorld, cpuToField, cpuToWorld, fallen, fbm, patches, cropTop, gustAt, sunThrough, skySeen, lightPlant, withHaze, fieldColour, steered, drilled, clumps, lastPlants, ragged, rolls, besideTrack, trackIn, RAGGED } from './shared';
 import { GAPS } from './patch';
-import type { CropId, CropSpec, Detail } from './types';
+import type { CropId, CropSpec, Detail, Plan } from './types';
 
 const N = 16, LEVELS = 8, OFFSET = 8192, CAP = 16384, SPREAD = 8, SWAP = [5.5, 25], PART = { stem: 0, head: 1, leaf: 2, petal: 3, awn: 4 };
+
+// How far into the standing crop, in metres, plants count as standing at an edge. These are drawn much further off than
+// the rest: a cut edge or a tractor line shows its stems, which no flat picture can stand in for.
+const rimOf = (crop: CropSpec) => Math.max(0.4, crop.spacing[0] * 1.3);
 
 function tileGeometry(crop: CropSpec, detail: Detail) {
   // One plant, then a copy for each cell of the tile.
@@ -50,12 +54,14 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     const fq = gi.add(scatter).mul(vec2(...crop.spacing)).toVar(); fq.x.subAssign(steered(fq.y)); const p = toWorld(fq).toVar();
 
     // Plants leave in turn as they get further away, those on the finest grid first, and the rest widen to fill in.
-    const ground = terrain(p).toVar(), dist = distance(U.eye, vec3(p.x, ground.add(0.5), p.y)).toVar(), ranges = dist.div(U.range).toVar();
+    const ground = terrain(p).toVar(), dist = distance(U.eye, vec3(p.x, ground.add(0.5), p.y)).toVar(), open = dist.div(U.range).toVar();
+    const rim = h4.mul(0.8).add(0.45).mul(rimOf(crop)).toVar(), sill = field(p).w.negate().toVar(), atEdge = max(step(sill, rim), besideTrack(fq, rim.mul(0.7))).mul(step(-0.25, sill)).toVar();
+    const ranges = open.div(mix(float(1), U.fringe.x, atEdge)).toVar();  // they thin out nearly as the rest do, but end much later
     const lod = max(floor(log2(max(ranges, 0.01)).add(0.69)), 0).toVar(), coarse = lod.add(smoothstep(0.62, 0.96, ranges.div(exp2(lod)))).toVar();
     // Between two models each plant swaps at its own moment.
     const finer = (e: number) => step(smoothstep(e * 0.75, e, dist.div(U.near)), h4.mul(0.998).add(0.001));
     const mine = (detail < 2 ? finer(SWAP[detail]) : float(1)).mul(detail ? finer(SWAP[detail - 1]).oneMinus() : 1);
-    const last = lastPlants(U.eye.y.sub(ground).sub(0.5).div(dist)).toVar(), hand = ragged(p, ranges).div(last).sub(h4.mul(0.4)).toVar();  // each at its own moment
+    const last = lastPlants(U.eye.y.sub(ground).sub(0.5).div(dist)).toVar(), hand = ragged(p, open.div(mix(float(1), U.fringe.y, atEdge))).div(last).sub(h4.mul(0.4)).toVar();  // each at its own moment
     const keep = select(low.lessThan(64), smoothstep(0.62, 0.96, ranges.div(low)), float(0)).oneMinus().mul(smoothstep(0.5, 0.6, hand).oneMinus()).mul(mine).mul(crop.jitter < 1 ? step(GAPS, h6) : 1).toVar();
 
     // Most of the work below is only for plants that can be seen. The others collapse to a point.
@@ -125,7 +131,7 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
     const n0 = cross(A, T), face = normalize(n0.mul(sign(dot(n0, V).add(0.0001)))), round = leaf.mul(-0.55).add(0.8);
     const n = normalize(mix(face.add(A.mul(side).mul(round)), V.add(up.mul(0.9)), petal));
     const y = at.y.sub(ground), sun = sunThrough(p, y.add(0.03), cropTop(pt), detail, h4.sub(0.5).mul(crop.jitter < 1 ? 0.4 : 1.1).add(1)).mul(mix(float(1), smoothstep(0.05, 0.8, pile.mul(0.75).add(s.mul(0.25))).mul(0.8).add(0.2), ease));
-    const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)), many: smoothstep(0.2, 0.8, ranges) });
+    const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)), many: smoothstep(0.2, 0.8, open) });
     vCol.assign(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), pos.sub(U.eye), dist, pos.y));
     vAux.assign(vec4(side, part.sub(3.1).div(0.3), leaf.mul(smoothstep(3, 14, dist).oneMinus()), petal.mul(step(3.05, part))));
     });
@@ -148,11 +154,21 @@ type CropMesh = THREE.Mesh<ReturnType<typeof tileGeometry>, THREE.MeshBasicNodeM
 
 export class Crop extends THREE.Group {
   cache: Partial<Record<CropId, CropMesh[]>>; frustum: THREE.Frustum; ball: THREE.Sphere; mat: THREE.Matrix4;
-  stats: { plants: number; triangles: number }; crop!: CropSpec; meshes!: CropMesh[];
+  stats: { plants: number; triangles: number }; edges = { n: 0, half: 1, sum: new Uint32Array(1) }; crop!: CropSpec; meshes!: CropMesh[];
   constructor() { super(); this.cache = {}; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(); this.mat = new THREE.Matrix4(); this.stats = { plants: 0, triangles: 0 }; }
   // Build a crop's meshes without showing them, so their shaders can be compiled ahead of time.
   prepare(id: CropId, crop: CropSpec): CropMesh[] {
     return this.cache[id] ??= ([0, 1, 2] as const).map(d => { const mesh = new THREE.Mesh(tileGeometry(crop, d), cropMaterial(crop, d)); mesh.frustumCulled = false; return mesh; });
+  }
+  // Counts the cells of a formation's plan that lie on an edge, summed so that any box can be looked up at once.
+  outline({ n, metre, data }: Plan) {
+    const w = n + 1, sum = new Uint32Array(w * w), near = metre * 0.75 + 0.3;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) sum[(j + 1) * w + i + 1] = sum[j * w + i + 1] + sum[(j + 1) * w + i] - sum[j * w + i] + (Math.abs(data![(j * n + i) * 2 + 1]) < near ? 1 : 0);
+    this.edges = { n, half: n * metre / 2, sum };
+  }
+  private hasEdge(cx: number, cz: number, r: number) {
+    const { n, half, sum } = this.edges, at = (v: number) => Math.min(n, Math.max(0, Math.round((v + half) / (2 * half) * n))), a = at(cx - r), b = Math.max(at(cx + r), Math.min(a + 1, n)), c = at(cz - r), d = Math.max(at(cz + r), Math.min(c + 1, n)), w = n + 1;
+    return n > 0 && sum[d * w + b] - sum[c * w + b] - sum[d * w + a] + sum[c * w + a] > 0;
   }
   use(id: CropId, crop: CropSpec) {
     this.clear(); this.crop = crop; this.meshes = this.prepare(id, crop);
@@ -160,7 +176,7 @@ export class Crop extends THREE.Group {
   }
   update(camera: THREE.Camera, system: THREE.CoordinateSystem) {
     this.mat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.mat, system);
-    const counts = [0, 0, 0], range = U.range.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, stray = SPREAD / 2 * Math.max(sx, sz) + 0.7, [far, above] = U.last.value.toArray(), near = U.near.value;
+    const counts = [0, 0, 0], base = U.range.value, rim = rimOf(this.crop) * 1.25, fringe = U.fringe.value, eye = U.eye.value, [eu, ev] = cpuToField(eye.x, eye.z), [sx, sz] = this.crop.spacing, tall = U.height.value * 1.6, stray = SPREAD / 2 * Math.max(sx, sz) + 0.7, [far, above] = U.last.value.toArray(), near = U.near.value;
     const visit = (ix: number, iz: number, level: number): void => {
       const step = 2 ** level, w = N * step * sx, d = N * step * sz, x = ix * sx, z = iz * sz;
       if (x > FIELD_HALF || z > FIELD_HALF || x + w < -FIELD_HALF || z + d < -FIELD_HALF) return;
@@ -170,7 +186,8 @@ export class Crop extends THREE.Group {
       const up = Math.abs(eye.y - y - 0.5), dist = Math.hypot(Math.max(x - eu, 0, eu - x - w), Math.max(0, up - slack), Math.max(z - ev, 0, ev - z - d)) - stray;
       const end = Math.hypot(Math.max(Math.abs(x - eu), Math.abs(x + w - eu)), up + slack, Math.max(Math.abs(z - ev), Math.abs(z + d - ev))) + stray;
       const steep = THREE.MathUtils.smoothstep((eye.y - y - 0.5 - slack) / end, 0.12, 0.5);  // the least steep any plant here is seen
-      if (dist * (1 - RAGGED) > range * (far + (above - far) * steep) * 1.1) return;
+      const edge = dist * 3 > base && (this.hasEdge(cx, cz, (w + d) * 0.5 + rim) || trackIn(x, z, w, d, rim)), range = edge ? base * fringe.x : base;
+      if (dist * (1 - RAGGED) > (edge ? base * fringe.y : base) * (far + (above - far) * steep) * 1.1) return;
       if (level > 0 && dist < range * step / 2) { // nearest first, so what they hide is never shaded
         const h = N * step / 2, a = eu > x + w / 2 ? h : 0, b = ev > z + d / 2 ? h : 0;
         visit(ix + a, iz + b, level - 1); visit(ix + h - a, iz + b, level - 1); visit(ix + a, iz + h - b, level - 1); visit(ix + h - a, iz + h - b, level - 1); return;
