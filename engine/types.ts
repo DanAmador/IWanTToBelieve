@@ -40,8 +40,10 @@ export interface Source { label: string; url: string }
 /** What is on record about a real formation. */
 export interface Facts {
   place: string; county: string; country: string; date: string; crop: CropId; stage?: string;
-  /** Longest dimension in metres, and whether someone recorded it or we worked it out. */
-  across: number; size: 'recorded' | 'estimated'; sources: Source[]; note: string;
+  /** What it really grew in, when that is a plant we do not have. `crop` is then the nearest one. */
+  grown?: string;
+  /** Longest dimension in metres, and whether someone recorded it, we worked it out from something in a photo, or it is only assumed. */
+  across: number; size: 'recorded' | 'estimated' | 'assumed'; sources: Source[]; note: string;
 }
 /** A formation as data. Metres and degrees as seen from above: x to the right, y up the page, angles anticlockwise from x.
  *  `tram` is the direction the tractor lines run in that drawing, and `tramGap` the distance between them. */

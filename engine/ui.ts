@@ -73,8 +73,8 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
   for (const b of $<Buttons>('crops').children) { drawPlant(b.firstElementChild as HTMLCanvasElement, crops[b.dataset.crop as CropId], FRAMES[b.dataset.crop as CropId]); b.onclick = () => on.crop(b.dataset.crop as CropId); }
 
   // ---- Which formation, and what is known about it
-  const day = (f: Facts) => new Date(f.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), size = (f: Facts) => `${f.size === 'estimated' ? 'about ' : ''}${Math.round(f.across)}\u00a0m`;
-  $('shapes').innerHTML = Object.entries(formations).map(([id, { name, facts: f }]) => `<button data-shape="${id}" aria-pressed="false"><b>${name}</b><span>${f ? `${f.date.slice(0, 4)}, ${crops[f.crop].name.toLowerCase()}` : 'Invented'}</span></button>`).join('');
+  const day = (f: Facts) => new Date(f.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), size = (f: Facts) => f.size === 'assumed' ? `size not recorded, shown at ${Math.round(f.across)}\u00a0m` : `${f.size === 'estimated' ? 'about ' : ''}${Math.round(f.across)}\u00a0m across`, grew = (f: Facts) => f.grown ?? crops[f.crop].name.toLowerCase();
+  $('shapes').innerHTML = Object.entries(formations).map(([id, { name, facts: f }]) => `<button data-shape="${id}" aria-pressed="false"><b>${name}</b><span>${f ? `${f.date.slice(0, 4)}, ${grew(f)}` : 'Invented'}</span></button>`).join('');
   for (const b of $<Buttons>('shapes').children) b.onclick = () => on.shape(b.dataset.shape as FormationId);
   const list = (open: boolean) => { $('list').hidden = !open; $('pick').setAttribute('aria-expanded', open); if (open) panel(false); };
   $('pick').onclick = () => list($('list').hidden); $('done').onclick = () => { list(false); $('pick').focus(); };
@@ -84,7 +84,7 @@ export function createUI({ crops, formations, plan, state, on }: { crops: Record
     const { name, facts: f } = formations[state.shape], other = !!f && (state.next ?? state.crop) !== f.crop, coming = !!state.nextShape && state.nextShape !== state.shape, key = state.shape + other + (coming ? state.nextShape : ''); if (key === told) return; told = key;
     if (coming) { $('facts').textContent = `Growing ${formations[state.nextShape!].name}`; return; }
     $('name').textContent = name; $('recorded').hidden = !other;
-    $('facts').textContent = !f ? 'An invented pattern, not a real field' : `${day(f)}, ${other ? `found in ${crops[f.crop].name.toLowerCase()}` : f.stage ?? crops[f.crop].name.toLowerCase()}, ${size(f)} across`;
+    $('facts').textContent = !f ? 'An invented pattern, not a real field' : `${day(f)}, ${other ? `found in ${grew(f)}` : f.grown ? `${f.grown}, drawn as ${crops[f.crop].name.toLowerCase()}` : f.stage ?? grew(f)}, ${size(f)}`;
     if (f) $('recorded').textContent = `Back to ${crops[f.crop].name.toLowerCase()}`;
     $('where').textContent = f ? `${f.place}, ${f.county}, ${f.country}` : name; $('note').textContent = f ? f.note : 'A classic layout from the early years, drawn for this page.';
     $('sources').innerHTML = f ? 'Sources: ' + f.sources.map(s => `<a href="${s.url}" target="_blank" rel="noopener">${s.label}</a>`).join(', ') : ''; $('made').hidden = !f;

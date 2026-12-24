@@ -54,18 +54,17 @@ test('turning a recipe turns everything in it', () => {
   const at = drawn([{ shape: 'path', points: [[4, 0], [12, 0]], width: 2, seconds: 1, lay: { type: 'along', turn: 1 } }], 90);
   assert.ok(at(0, 8).sd > 0.9); near(at(0, 8).dir[1], 1); assert.ok(at(8, 0).sd < 0);
 });
-const reach = (items: Item[]) => Math.max(...place(items).map(p => { const [x, y] = p.at ?? [0, 0], c = Math.hypot(x, y); return p.shape === 'circle' ? c + p.radius : 'points' in p ? c + Math.max(...p.points.map(q => Math.hypot(...q))) : c + p.radius + p.width / 2; }));
-test('recipes: unique ids, usable facts, and room on the map', () => {
+test('recipes: unique ids and usable facts', () => {
   assert.equal(new Set(RECIPES.map(r => r.id)).size, RECIPES.length);
   for (const r of RECIPES) {
-    assert.match(r.id, /^[a-z0-9-]+$/); assert.ok(reach(r.items) + 2 < r.size / 2, `${r.id} is too big for its map`); assert.ok(r.plan <= r.size);
+    assert.match(r.id, /^[a-z0-9-]+$/); assert.ok(r.plan <= r.size);
     if (r.facts) { assert.match(r.facts.date, /^\d{4}-\d\d-\d\d$/); assert.ok(r.facts.sources.length >= 2, r.id); for (const s of r.facts.sources) assert.match(s.url, /^https:\/\//); }
   }
 });
-test('every formation stays within 0..1 time, has unit directions and leaves the map edge standing', () => {
+test('every formation stays within 0..1 time, has unit directions and keeps 2 m of standing crop round the map', () => {
   for (const f of Object.values(FORMATIONS)) {
   const g = { size: f.size, res: 512 }, d = bakeField(f.parts(), g);
-  for (let k = 0; k < 512; k++) for (const e of [k, k * 512, k * 512 + 511, 511 * 512 + k]) assert.ok(d[e * 4 + 3] < 0);
+  for (let k = 0; k < 512; k++) for (const e of [k, k * 512, k * 512 + 511, 511 * 512 + k]) assert.ok(d[e * 4 + 3] < -2, `${f.id} is too big for its map`);
   for (let i = 0; i < d.length; i += 4) { assert.ok(d[i + 2] >= 0 && d[i + 2] <= 1); near(Math.hypot(d[i], d[i + 1]), 1, 1e-4); }
   }
 });
@@ -102,4 +101,11 @@ test('a mirrored copy lies and falls as a mirror image', () => {
     }
     assert.ok(seen > 34);
   }
+});
+test('the landmark formations have the elements counted in photographs', () => {
+  const n = (id: string, shape: string, stand = false) => expand(recipe(id).items).filter(p => p.shape === shape && (p.action === 'stand') === stand).length;
+  assert.equal(n('alton-barnes-dna-1996', 'circle'), 89); assert.equal(n('windmill-hill-1996', 'circle'), 194); assert.equal(n('edmonton-1999', 'circle'), 7);
+  assert.equal(n('burderop-tree-of-life-1997', 'circle'), 10); assert.equal(n('burderop-tree-of-life-1997', 'path'), 22);
+  assert.equal(n('east-field-1998', 'circle'), 148); assert.equal(n('silbury-koch-1997', 'circle'), 126); // 147 round the flower, and its middle
+  assert.equal(n('crooked-soley-2002', 'polygon', true), 504); assert.equal(n('wilton-windmill-2010', 'path'), 108); // 12 lines and 96 bars
 });

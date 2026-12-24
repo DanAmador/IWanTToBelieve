@@ -62,17 +62,17 @@ const shapes = {
     };
   },
   polygon: (p: PolygonShape): Sampler => {
-    const n = p.points.length, mx = p.points.reduce((s, q) => s + q[0], 0) / n, mz = p.points.reduce((s, q) => s + q[1], 0) / n;
+    const n = p.points.length, edges = p.points.map((b, i) => { const a = p.points[(i + n - 1) % n], dx = b[0] - a[0], dz = b[1] - a[1]; return { ax: a[0], az: a[1], bz: b[1], dx, dz, inv: 1 / (dx * dx + dz * dz || 1e-9), slope: dx / dz }; }), mx = p.points.reduce((s, q) => s + q[0], 0) / n, mz = p.points.reduce((s, q) => s + q[1], 0) / n;
     const c = Math.cos((p.across ?? 0) * TAU / 360), s = Math.sin((p.across ?? 0) * TAU / 360), along = p.points.map(q => q[0] * c + q[1] * s), lo = Math.min(...along), hi = Math.max(...along);
     const reach = Math.max(...p.points.map(q => Math.hypot(q[0] - mx, q[1] - mz)));
     return {
       box: around(p.points),
       at(x, z) {
         let best = Infinity, inside = false;
-        for (let i = 0, j = n - 1; i < n; j = i++) {
-          const [ax, az] = p.points[j], [bx, bz] = p.points[i], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1e-9), 0, 1);
-          const ex = x - ax - t * dx, ez = z - az - t * dz; best = Math.min(best, ex * ex + ez * ez);
-          if (az > z !== bz > z && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside;
+        for (let i = 0; i < n; i++) {
+          const { ax, az, bz, dx, dz, inv, slope } = edges[i], px = x - ax, pz = z - az; let t = (px * dx + pz * dz) * inv; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const ex = px - t * dx, ez = pz - t * dz, d = ex * ex + ez * ez; if (d < best) best = d;
+          if (az > z !== bz > z && px < pz * slope) inside = !inside;
         }
         best = Math.sqrt(best); if (!inside && best > MARGIN) return null;
         const ang = Math.atan2(z - mz, x - mx);
@@ -156,7 +156,10 @@ export function bakeField(parts: Part[], { size, res }: Grid): Float32Array {
     const hi = (v: number) => clamp(Math.ceil((v + MARGIN + size / 2) / texel), 0, res - 1);
     for (let j = lo(cz + top), last = hi(cz + bottom); j <= last; j++) for (let i = lo(cx + left), end = hi(cx + right); i <= end; i++) {
       const x = (i + 0.5) * texel - size / 2 - cx, z = (j + 0.5) * texel - size / 2 - cz;
-      const k = (j * res + i) * 4, q = s.at(x, z), cur = out[k + 3]; if (!q) continue;
+      // Most points beside a shape are nearer to an edge drawn earlier. How far off its box is settles that without measuring.
+      const k = (j * res + i) * 4, cur = out[k + 3], ox = Math.max(left - x, x - right, 0), oz = Math.max(top - z, z - bottom, 0), off = ox * ox + oz * oz;
+      if (off > 0 && (p.action === 'stand' ? cur <= 0 || off >= cur * cur : cur >= 0 || off >= cur * cur)) continue;
+      const q = s.at(x, z); if (!q) continue;
       if (p.action === 'stand') { out[k + 3] = Math.min(cur, -q.sd); continue; }
       const t = p.t0 + q.u * (p.t1 - p.t0);
       // Already-fallen crop keeps its lay. Outside every shape, extend the nearest one so filtering stays clean.
