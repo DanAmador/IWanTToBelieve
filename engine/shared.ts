@@ -100,7 +100,7 @@ export const inField = (q: V2): Float => smoothstep(FIELD_HALF - 0.6, FIELD_HALF
 // Two turned, unequal scales, so the pattern does not repeat within the field.
 export const patches = (p: V2): V4 => fbm(p, 104).add(fbm(vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8))), 271)).mul(0.5).sub(0.5).mul(1.4).add(0.5);
 export const cropTop = (pt: V4): Float => pt.x.sub(0.5).mul(0.42).add(pt.y.sub(0.5).mul(0.3)).add(1);
-const canopyAt = (p: V2, top: Float) => { const f = field(p), q = toField(p); const down = fallen(f, float(0), float(0)); return down.oneMinus().mul(tramline(q)).mul(inField(q)).mul(top).mul(U.height).sub(down.mul(0.25)); };  // laid crop casts no shadow on itself
+
 
 // Gusts: long warped fronts moving downwind with smaller eddies riding on them. Returns 0..about 1.
 export const gustAt = (p: V2, eddies = true): Float => {
@@ -115,20 +115,22 @@ export const gustAt = (p: V2, eddies = true): Float => {
 // ---- Light -------------------------------------------------------------------------------------
 export const cloudShade = (p: V2): Float => smoothstep(0.5, 0.66, fbm(p.add(vec2(U.time.mul(5), U.time.mul(2))), 1500).z).mul(U.clouds).mul(0.62).oneMinus();
 
+// How much plant there is below a height, as a share of the full height: thin stems, then the dense layer of heads.
+const below = (h: Float): Float => { const t = clamp(h.sub(0.6).div(0.35), 0, 1); return h.mul(0.7).add(t.mul(t).mul(0.21)).add(max(h.sub(0.95), 0).mul(1.2)); };
 // Sunlight after passing through the crop between here and the sun. Each colour fades at its own rate, which is what
-// turns light gold (or green) inside the stand: the cheap form of light scattering through leaves.
-// `top` is the crop's relative height here, and `detail` 0..2 is how many looks are worth taking. Every level looks equally
-// far, so shadows keep their length, and `jitter` (-0.5..0.5) turns the steps between looks into a gradient. It only ever
-// shortens a look: the last one is just under the top of the crop, and past it plants would be lit or dark at random.
-const LOOKS: Record<Detail, Pair[]> = [[[0.03, 0.07], [0.1, 0.12], [0.24, 0.2], [0.48, 0.27], [0.78, 0.34]], [[0.07, 0.17], [0.3, 0.33], [0.78, 0.5]], [[0.2, 0.4], [0.78, 0.6]]];
-export const sunThrough = (p: V2, y: Float, top: Float, detail: Detail = 0, jitter: Float = float(0.5)): V3 => {
-  const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat), dir = U.sunDir.xz.div(flat);
-  const reach = clamp(U.height.mul(1.25).sub(y).div(rise), 0.02, 18).toVar(), depth = float(0).toVar(), spread = jitter.sub(0.5).mul(0.3).add(1);
-  for (const [s, w] of LOOKS[detail]) {
-    const d = reach.mul(s).mul(spread);
-    depth.addAssign(smoothstep(-0.1, 0.14, canopyAt(p.add(dir.mul(d)), top).sub(y.add(d.mul(rise)))).mul(w));
+// turns light gold (or green) inside the stand. The field map holds the distance to the nearest edge, so the ray walks
+// from edge to edge: straight across laid crop, and through standing crop adding up what it meets until it leaves by the
+// top or a cut side. `top` is the crop's relative height here, `detail` 0..2 sets the number of steps, and `thick` is how
+// dense the crop is just here, which keeps neighbouring plants from lighting up as one sheet.
+export const sunThrough = (p: V2, y: Float, top: Float, detail: Detail = 0, thick: Float = float(1)): V3 => {
+  const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat).toVar(), dir = U.sunDir.xz.div(flat).toVar(), high = U.height.mul(top).toVar();
+  const out = clamp(high.sub(y).div(rise), 0, 18).toVar(), gone = float(0).toVar(), depth = float(0).toVar(), under = below(y.div(high)).toVar(), steps = [5, 3, 2][detail];
+  for (let i = 0; i < steps; i++) {
+    const q = p.add(dir.mul(gone)).toVar(), f = field(q).toVar(), stands = fallen(f, float(0), float(0)).oneMinus().mul(tramline(toField(q)));
+    const next = i === steps - 1 ? out : min(gone.add(clamp(abs(f.w).mul(1.1), 0.22, 3)), out), upTo = below(y.add(next.mul(rise)).div(high)).toVar();
+    depth.addAssign(upTo.sub(under).mul(stands)); under.assign(upTo); gone.assign(next);
   }
-  return exp(U.sigma.mul(depth.mul(reach).mul(sqrt(rise.mul(rise).add(1))).negate())).mul(cloudShade(p));
+  return exp(U.sigma.mul(depth.mul(high).div(rise).mul(sqrt(rise.mul(rise).add(1))).mul(thick)).negate()).mul(cloudShade(p));
 };
 
 // How much sky a point sees. Standing crop darkens with depth, but light leaks in sideways from any cut edge, and
@@ -141,18 +143,20 @@ export const skySeen = (f: V4, y: Float, ease: Float, pile: Float): Float => {
 };
 
 // One lighting model for every plant part. T runs along the fibre, n faces the viewer, leafy 0 = round stem, 1 = flat blade.
-export interface PlantLight { albedo: V3; T: V3; n: V3; V: V3; sun: V3; sky: Float; leafy: Float; gloss?: Float }
-export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1) }: PlantLight): V3 => {
+export interface PlantLight { albedo: V3; T: V3; n: V3; V: V3; sun: V3; sky: Float; leafy: Float; gloss?: Float; /** 0 for one plant close up, 1 where a pixel holds many: their highlights blur together. */ many?: Float }
+export const lightPlant = ({ albedo, T, n, V, sun, sky, leafy, gloss = float(1), many = float(0) }: PlantLight): V3 => {
   const L = U.sunDir, TL = dot(T, L), TV = dot(T, V), across = sqrt(max(TL.mul(TL).oneMinus(), 0));
   const same = dot(normalize(L.sub(T.mul(TL)).add(1e-4)), normalize(V.sub(T.mul(TV)).add(1e-4))).mul(0.5).add(0.5);
   const nl = dot(n, L), towards = max(dot(V, L).negate(), 0), forward = towards.mul(towards).mul(towards);
   const direct = mix(across.mul(same.mul(0.72).add(0.28)).mul(0.85), clamp(nl.mul(0.72).add(0.28), 0, 1), leafy);
   // Light that went in the far side and came out this one: deeper in colour, strongest looking into the sun.
   const lum = dot(albedo, vec3(0.33)), deep = mix(albedo, albedo.mul(albedo).div(lum.add(0.04)), 0.45).mul(U.through).mul(0.95);
-  const passed = deep.mul(mix(same.oneMinus().mul(0.4), clamp(nl.mul(-0.75).add(0.25), 0, 1), leafy)).mul(forward.mul(1.5).add(0.5)).mul(U.glow);
-  const H = normalize(L.add(V)), TH = dot(T, H), sheen = pow(sqrt(max(TH.mul(TH).oneMinus(), 0)), 60).mul(across).mul(gloss).mul(U.shine).mul(0.3);
+  const passed = deep.mul(mix(same.oneMinus().mul(0.4), clamp(nl.mul(-0.75).add(0.25), 0, 1), leafy)).mul(mix(forward.mul(1.5).add(0.5), forward.mul(0.35).add(0.4), many)).mul(U.glow);  // a crowd of plants scatters light every way, so its glow hardly depends on where you look from
+  const H = normalize(L.add(V)), TH = dot(T, H), sheen = pow(sqrt(max(TH.mul(TH).oneMinus(), 0)), mix(float(60), float(7), many)).mul(mix(float(0.3), float(0.05), many)).mul(across).mul(gloss).mul(U.shine);
+  // Light that has bounced between plants many times. It reaches much deeper than direct sun, and takes on their colour.
+  const inner = deep.mul(pow(max(sun, vec3(1e-5)), vec3(0.3))).mul(mix(forward.mul(0.8).add(0.35), float(0.3), many)).mul(0.3).mul(U.glow);
   const bounce = U.sunCol.mul(max(L.y, 0).add(0.12)).mul(vec3(0.1, 0.075, 0.04)).mul(sky);
-  return U.sunCol.mul(sun).mul(albedo.mul(direct).add(passed).add(mix(albedo, vec3(1), 0.4).mul(sheen))).add(albedo.mul(U.ambCol.mul(sky).add(bounce)));
+  return U.sunCol.mul(sun.mul(albedo.mul(direct).add(passed).add(mix(albedo, vec3(1), 0.4).mul(sheen))).add(inner)).add(albedo.mul(U.ambCol.mul(sky).add(bounce)));
 };
 
 // ---- Sky lookup --------------------------------------------------------------------------------

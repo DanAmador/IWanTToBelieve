@@ -128,8 +128,8 @@ function cropMaterial(crop: CropSpec, detail: Detail) {
 
     const n0 = cross(A, T), face = normalize(n0.mul(sign(dot(n0, V).add(0.0001)))), round = leaf.mul(-0.55).add(0.8);
     const n = normalize(mix(face.add(A.mul(side).mul(round)), V.add(up.mul(0.9)), petal));
-    const y = at.y.sub(ground), sun = sunThrough(p, y.add(0.03), cropTop(pt), detail, float(0.5).sub(h4.mul(crop.jitter < 1 ? 0.25 : 1))).mul(mix(float(1), smoothstep(0.05, 0.8, pile.mul(0.75).add(s.mul(0.25))).mul(0.8).add(0.2), ease));
-    const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)) });
+    const y = at.y.sub(ground), sun = sunThrough(p, y.add(0.03), cropTop(pt), detail, h4.sub(0.5).mul(crop.jitter < 1 ? 0.4 : 1.1).add(1)).mul(mix(float(1), smoothstep(0.05, 0.8, pile.mul(0.75).add(s.mul(0.25))).mul(0.8).add(0.2), ease));
+    const lit = lightPlant({ albedo: base, T, n, V, sun, sky: skySeen(f, y, ease, pile), leafy: max(leaf, petal).add(head.mul(0.35)), gloss: awn.mul(1.5).add(1).sub(petal.mul(0.8)), many: smoothstep(0.35, 2.2, ranges) });
     vCol.assign(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), pos.sub(U.eye), dist, pos.y));
     vAux.assign(vec4(side, part.sub(3.1).div(0.3), leaf.mul(smoothstep(3, 14, dist).oneMinus()), petal.mul(step(3.05, part))));
     });

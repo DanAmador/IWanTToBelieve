@@ -51,7 +51,7 @@ function groundMaterial(away: boolean) {
       const wander = fbmMip(p, 23).y.sub(0.5).mul(1.1).mul(U.mess).add(pass), cw = cos(wander), sw = sin(wander), lay = vec2(lay0.x.mul(cw).sub(lay0.y.mul(sw)), lay0.x.mul(sw).add(lay0.y.mul(cw)));
       // Beyond the last plants, the floor stands in for the cut wall seen under the edge of the canopy sheet.
       const wall = smoothstep(3.4, 4.6, away.mul(mix(float(1), float(5 / 2.6), smoothstep(0.08, 0.4, V.y)))).mul(ease.oneMinus()).mul(tramline(q)).toVar(), y = mix(float(0.03), U.height.mul(0.55), wall);
-      const sun = sunThrough(p, y, cropTop(pt), 1, float(0.32).sub(weave().mul(0.35))).toVar(), sky = skySeen(f, y, ease, streak).toVar();
+      const sun = sunThrough(p, y, cropTop(pt), 1).toVar(), sky = skySeen(f, y, ease, streak).toVar();
       const earth = lightPlant({ albedo: mix(U.soil.mul(crumb.mul(0.9).add(0.45)), U.stem.mul(0.7), wall), T: vec3(0.6, 0, 0.8), n: up, V, sun, sky, leafy: float(1), gloss: float(0) });
       const T = normalize(vec3(lay.x, 0.1, lay.y));
       const mat = lightPlant({ albedo: U.laid.mul(streak.mul(0.8).add(0.32)).mul(pt.y.mul(0.5).add(0.76)), T, n: up, V, sun, sky, leafy: float(0.25), gloss: float(1.4) }).mul(smoothstep(40, 160, dist).mul(0.22).add(1));
@@ -98,20 +98,28 @@ export function createCanopy() {
     const px = pixelAt(dist, V).toVar(), soft = max(px.mul(0.6), 0.06), rag = fbmMip(p, 2.3).toVar();
     const gone = max(fallen(f, rag.x.sub(0.5).mul(0.5), float(0), soft), tramline(q.add(vec2(rag.y.sub(0.5).mul(0.25), 0)), px.mul(0.3)).oneMinus()).toVar();
     Discard(gone.greaterThan(0.97).or(inField(q).lessThan(0.5)).or(ranges().lessThan(0.6)));
-    // Bumps at the scale of plants, clumps and rows. Mipmaps average each away before it can shimmer.
-    // Two turned, unequal scales, because one tile this small would show as a grid of dots.
-    const turned = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)));
-    const b1 = fbmMip(p, 8.3).add(fbmMip(turned, 13.7)).mul(0.5).sub(0.5).mul(1.4).add(0.5).toVar(), b2 = fbmMip(turned, 47), g = speck(p, 0.11);
-    const calm = smoothstep(30, 150, dist).mul(-0.74).add(1).toVar();  // from high up, clumps even out into a smooth sheet
-    const tilt = b1.xy.sub(0.5).mul(2.2).add(b2.xy.sub(0.5).mul(1.2)).add(g.xy.sub(0.5).mul(1.1)).mul(U.rough).mul(0.8).mul(calm);
-    const lean = U.windDir.mul(U.wind).mul(gustAt(p)).mul(0.55);
-    const seen = smoothstep(0.12, 0.45, U.pixel.mul(dist).div(U.rowGap).div(max(V.y, 0.04))).oneMinus(), row = cos(q.x.div(U.rowGap).mul(6.2832)).mul(0.5).add(0.5);
-    const hollow = b1.z.mul(0.5).add(g.z.mul(0.3)).add(b2.z.mul(0.2)).add(row.sub(0.5).mul(U.rowDepth).mul(seen)), open = mix(float(0.62), smoothstep(0.24, 0.72, hollow), calm);
-    const unripe = smoothstep(0.42, 0.74, pt.x.mul(0.75).add(pt.z.mul(0.25))).mul(U.patchy);
-    const albedo = mix(mix(U.leaf, U.stem, 0.4), mix(U.canopy, U.green, unripe.mul(0.7)), clamp(open.mul(0.75).add(U.cover.sub(0.41)), 0, 1)).mul(pt.y.mul(0.5).add(0.76));
-    const T = normalize(vec3(tilt.x.add(lean.x), 1, tilt.y.add(lean.y))), n = normalize(vec3(tilt.x, 0.9, tilt.y).add(V.mul(0.35)));
-    const depth = open.oneMinus().mul(U.height).mul(0.3).div(max(U.sunDir.y, 0.2));
-    const lit = lightPlant({ albedo, T, n, V, sun: exp(U.sigma.mul(depth).negate()).mul(cloudShade(p)), sky: open.mul(0.65).add(0.25), leafy: float(0.45), gloss: float(0.4) }).mul(U.cover);
+    // From here on this is not a surface but a view into the stand. The line of sight goes down between the plants in a few
+    // steps, each lit by the sun that reaches that depth. Clumps and rows are differences in height, so they hide and shade
+    // each other as they should. Mipmaps flatten them with distance, which leaves an even stand rather than a shimmer.
+    const turned = (q: V2) => vec2(q.x.mul(0.8).sub(q.y.mul(0.6)), q.x.mul(0.6).add(q.y.mul(0.8)));
+    const seen = smoothstep(0.12, 0.45, U.pixel.mul(dist).div(U.rowGap).div(max(V.y, 0.04))).oneMinus().toVar(), calm = smoothstep(30, 170, dist).mul(-0.3).add(1).toVar();
+    const fine = (q: V2) => fbmMip(turned(q), 3.7).x.sub(0.5).add(cos(toField(q).x.div(U.rowGap).mul(6.2832)).mul(0.6).mul(U.rowDepth).mul(seen));
+    const high = U.height.mul(cropTop(pt)).toVar(), wide = fbmMip(p, 31).z.sub(0.5).mul(0.9).toVar(), topAt = (q: V2, small = true) => { const d = fbmMip(q, 9.1).y.sub(0.5).add(wide).add(small ? fine(q) : 0).mul(U.rough).mul(calm).mul(0.55).toVar(); return d.div(abs(d).mul(2.2).add(1)).add(1).mul(high); };  // eased, so no dip turns into a hole
+    const flat = max(length(U.sunDir.xz), 0.001), rise = max(U.sunDir.y, 0.035).div(flat).toVar(), dir = U.sunDir.xz.div(flat).toVar();
+    const near = abs(f.w).toVar(), side = mix(float(40), near.add(0.05), fallen(field(p.add(dir.mul(near.add(0.15)))), float(0), float(0))).toVar();  // crop left before a cut side, if one faces the sun
+    const unripe = smoothstep(0.42, 0.74, pt.x.mul(0.75).add(pt.z.mul(0.25))).mul(U.patchy), clump = pt.y.mul(0.5).add(0.76).toVar();
+    const heads = mix(U.canopy, U.green, unripe.mul(0.7)).mul(clump).toVar(), stems = mix(U.leaf, U.stem, 0.4).mul(clump).toVar();
+    const lean = U.windDir.mul(U.wind).mul(gustAt(p)).mul(0.4), T = normalize(vec3(lean.x, 1, lean.y)).toVar(), n = normalize(V.add(vec3(0, 0.6, 0))).toVar(), cloud = cloudShade(p).toVar();
+    const back = min(high.mul(0.42).div(max(V.y, 0.08)), 1.6).toVar(), lit = vec3(0).toVar(), clear = float(1).toVar();  // start above the highest clump
+    let from = 0; for (const to of [0.36, 0.68, 1.1, 1.9]) {
+      const along = back.mul((from + to) / 2).sub(back), q = p.sub(V.xz.mul(along)).toVar(), y = high.mul(0.78).sub(V.y.mul(along)).toVar(), deep = topAt(q).sub(y).toVar();
+      const block = exp(smoothstep(-0.06, 0.06, deep).mul(back).mul(to - from).mul(-5.5)).toVar(), next = topAt(q.add(dir.mul(0.9)), false);
+      const through = min(max(deep, 0).div(rise).add(max(next.sub(y).sub(rise.mul(0.9)), 0).mul(0.9)), side), share = clamp(y.div(high), 0, 1);
+      const sky = exp(max(deep, 0).div(high).mul(-1.9)).mul(0.9).add(0.06);
+      lit.addAssign(lightPlant({ albedo: mix(stems, heads, smoothstep(0.35, 0.85, share)), T, n, V, sun: exp(U.sigma.mul(through).negate()).mul(cloud), sky, leafy: float(0.4), gloss: float(0.5), many: float(1) }).mul(clear).mul(block.oneMinus()));
+      clear.mulAssign(block); from = to;
+    }
+    lit.addAssign(stems.mul(U.ambCol).mul(0.16).mul(clear)); lit.mulAssign(U.cover.mul(1.2));
     return vec4(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), positionWorld.sub(U.eye), dist, positionWorld.y), gone.oneMinus());  // edges resolve through the pixel's four samples
   })();
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(FIELD_HALF * 2, FIELD_HALF * 2, 200, 200).rotateX(-Math.PI / 2).rotateY(-TURN), m); mesh.frustumCulled = false; return mesh;
