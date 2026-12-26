@@ -177,6 +177,7 @@ What round 2 settled:
 What round 3 settled:
 - The test formation, "Galaxy", has 409 circles in six arms, 244 m across. Its layout is invented at Milk Hill's scale; it is not a reconstruction.
 - The field map is 2048 x 2048 and covers 64 m or 256 m, so a texel is 3 cm or 12.5 cm. Each formation has its own texture and changing formation only swaps which one is read.
+- The canopy sheet has depth. Each pixel follows its line of sight down into the crop, stepping by the field map's distance to the nearest edge, until it meets a tuft or the side of a cut. It writes the depth it found, so people stand properly in front of or behind it. Its texture has fixed sizes on the ground, never sizes in pixels. Where real plants still stand, the sheet keeps below their ears.
 - Beyond a set distance no plants are drawn, only the canopy sheet, so the 250 m view is cheaper than the 30 m one.
 - Most of the visible lag was stutter, not drawing cost: compiling a crop's shaders, filling the map and rebuilding the sky. The first two now happen in small steps after the page opens, and sunlight through the air is tabulated once.
 - Quality follows the GPU's own timing. WebGL2 has none, so there it follows missed frames and backs off longer after each drop.

@@ -72,13 +72,13 @@ async function start(saved: Saved = {}) {
   const crop = new Crop();
   function shape(id: FormationId) {
     const m = maps.get(id)!; maps.delete(id); maps.set(id, m);  // most recent last
-    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N; props.visit(plan); crop.outline(plan);
+    setField(m.tex, FORMATIONS[id].size, FORMATIONS[id].tramGap); plan.data = m.data; plan.metre = FORMATIONS[id].plan / PLAN_N; props.visit(plan);
     for (const [old, { tex }] of maps) if (maps.size > KEEP && old !== id) { maps.delete(old); tex.dispose(); }
   }
   await prepare(state.shape); shape(state.shape);
 
   // Front to back, so what the crop covers is never shaded.
-  const sky = createSky(), motes = createMotes(); [crop, createCanopy(), createTrees(), createBirds(), createGround(), sky, motes].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
+  const sky = createSky(), motes = createMotes(); [crop, createCanopy(!gpu), createTrees(), createBirds(), createGround(), sky, motes].forEach((o, i) => { o.renderOrder = i; o.traverse(c => { c.renderOrder = i; }); scene.add(o); });
   const cams = new Cameras(camera, canvas), framed = (id: FormationId): AirView => { const a = FORMATIONS[id].air; return { ...a, dist: a.dist * Math.max(1.08, 0.72 * innerHeight / innerWidth) }; }, stand = (id: FormationId) => { const a = framed(id), up = innerWidth > innerHeight ? FORMATIONS[id].air.dist * 0.07 : 0; Object.assign(cams.air, a, { x: a.x + Math.sin(a.yaw) * up, z: a.z + Math.cos(a.yaw) * up }); Object.assign(cams.walk, FORMATIONS[id].walk); const d = cams.airNow.yaw - a.yaw; cams.airNow.yaw = a.yaw + Math.atan2(Math.sin(d), Math.cos(d)); }; stand(state.shape); Object.assign(cams.airNow, cams.air);
   const pipeline = new THREE.RenderPipeline(renderer), shot = pass(scene, camera, { samples: 4, resolveDepthBuffer: false, storeMultisampledColorBuffer: false, storeMultisampledDepthBuffer: false }), c = shot.getTextureNode();
   const edge = smoothstep(0.35, 0.95, uv().sub(0.5).mul(1.15).length()), glow = bloom(c, 0.16, 0.65, 1.2), lit = c.rgb.add(glow.rgb).mul(edge.mul(0.3).oneMinus());
@@ -107,6 +107,7 @@ async function start(saved: Saved = {}) {
     U.sigma.value.set(...c.sigma); U.match.value.set(...c.match); U.speckle.value.set(...(c.speckle ?? [0.5, 0.42]));
     for (const k of ['thickness', 'mess', 'patchy', 'shine', 'glow', 'occlusion', 'clouds'] as const) U[k].value = v[k];
     for (const k of ['rowGap', 'rowDepth', 'rough'] as const) U[k].value = c[k];
+    U.tuft.value = Math.max(c.spacing[1] * 1.7, 0.1);
     ui.values(v);
   }
   // The old crop stays until the new one's shaders are ready.
@@ -205,7 +206,8 @@ async function start(saved: Saved = {}) {
     U.pixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / (H * renderer.getPixelRatio());
     // More plants per metre from the air, where few are on screen at once.
     eased += (power - eased) * (fixed === undefined ? Math.min(1, dt * 1.5) : 1);  // so the crop never thins in a jump
-    U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.6 + 0.4 * eased); U.near.value = CROPS[state.crop].reach * (0.45 + 0.55 * eased); U.fringe.value.set(1.2, 2 / (0.6 + 0.4 * eased));  // edges reach as far at any detail
+    U.range.value = (13 + 21 * THREE.MathUtils.smoothstep(eye.y, 3, 26)) * CROPS[state.crop].reach * look().density * (0.6 + 0.4 * eased); U.near.value = CROPS[state.crop].reach * (0.45 + 0.55 * eased);
+    U.lid.value = 0.9 + 0.22 * THREE.MathUtils.smoothstep(eye.y - terrainAt(eye.x, eye.z) - U.height.value * 1.15, 0, 2);  // among the crop, the sheet hides below its tops
     if (!self.lab?.fixedLast) U.last.value.set(reachOf.x / (0.65 + 0.35 * eased), reachOf.y);  // seen from low down, less detail means fewer, wider plants and not that they end nearer by. From above, the pictures must close before the plants thin out
     // One dial, `power`, sets density, how far full detail reaches, and sharpness. Twice a second it moves in proportion
     // to how far the frame cost is from the budget, so a slow machine settles in a second or two. Uses the GPU's own
