@@ -82,9 +82,10 @@ export function patchTexture({ size, texels }: Patch): THREE.DataArrayTexture {
 const patchNode = texture(patchTexture({ size: 1, metres: [1, 1], texels: new Uint8Array(LAYERS * 4).fill(128) }));
 export function setPatch(tex: THREE.DataArrayTexture, metres: Pair) { patchNode.value = tex; U.patch.value.set(...metres); }
 // What a line of sight meets on its way down through the crop: crown share, leaf share, height as a share of the crop's,
-// and tone. `q` is where it crosses the picture plane and V points to the viewer, both in field coordinates.
-export const lookInto = (q: V2, V: V3): { crown: Float; leaf: Float; high: Float; tone: Float } => {
-  const at = vec2(q.x.add(steered(q.y)), q.y).div(U.patch).toVar(), gx = dFdx(at).toVar(), gy = dFdy(at).toVar();
+// and tone. `q` is where it crosses the picture plane and V points to the viewer, both in field coordinates. Where `even` is 1
+// it gives the average over a metre or so, because from low down single plants in the picture would stretch into streaks.
+export const lookInto = (q: V2, V: V3, even: Float): { crown: Float; leaf: Float; high: Float; tone: Float } => {
+  const at = vec2(q.x.add(steered(q.y)), q.y).div(U.patch).toVar(), gx = mix(dFdx(at), vec2(float(1.2).div(U.patch.x), 0), even).toVar(), gy = mix(dFdy(at), vec2(0, float(1.2).div(U.patch.y)), even).toVar();
   // One picture repeated shows as a grid from the air. So the field is cut into crooked pieces and each reads the picture
   // from a place of its own, moved by whole rows so that rows run on unbroken.
   const bend = fbm(q, 13).xy.sub(0.5).mul(1.5), piece = floor(at.mul(0.83).add(bend)).add(4096), seed = uint(piece.x).mul(uint(8192)).add(uint(piece.y)).toVar(), rows = U.patch.x.div(U.rowGap).round();
@@ -161,6 +162,13 @@ export const topsAt = (q: V2, px: Float, near: Float): Float => {
   const rows = cos(q.x.add(steered(q.y)).div(U.rowGap).mul(Math.PI * 2)).mul(0.5).sub(0.5).mul(U.rowDepth).mul(0.45);
   const tufts = speckAt(q, U.tuft.mul(0.4), px).x.sub(0.5).mul(0.42).add(speckAt(q, U.tuft.mul(1.9), px).y.sub(0.5).mul(0.34)).mul(U.rough.mul(0.4).add(0.6)).toVar();
   return tufts.add(rows.mul(near)).add(1).mul(mix(float(1), tramline(q.add(tufts.mul(0.35))).mul(0.62).add(0.38), near));
+};
+
+// The same for one row of stems seen from the side: `along` it, and `row` is its place on the field in tufts, so that
+// it keeps its outline whichever rows round it are looked at.
+export const rowTop = (along: Float, row: Float, px: Float): Float => {
+  const read = (m: number, shift: number) => speckAt(vec2(along, hash(uint(row.add(65536.5 + shift))).mul(256).mul(U.tuft).mul(m)), U.tuft.mul(m), px);
+  return read(0.4, 0).x.sub(0.5).mul(0.42).add(read(1.9, 131072).y.sub(0.5).mul(0.34)).mul(U.rough.mul(0.4).add(0.6)).add(1);
 };
 
 // The top of a crop is never level: it rolls with the soil and the wind, and low sun picks that out. A light multiplier.

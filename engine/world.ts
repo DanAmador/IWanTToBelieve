@@ -1,8 +1,8 @@
 // The ground, the canopy sheet, the surrounding countryside, trees and the sky dome.
 import * as THREE from 'three/webgpu';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Fn, positionWorld, positionLocal, normalLocal, attribute, varyingProperty, vec2, vec3, vec4, float, mix, smoothstep, normalize, dot, max, min, pow, distance, length, fract, floor, exp, hash, uint, sin, cos, step, screenCoordinate, Discard, clamp, instanceIndex, mod, cross, abs, log2, exp2, property, If, Loop, Break, cameraProjectionMatrix, cameraViewMatrix } from 'three/tsl';
-import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toField, cpuToField, fallen, fbmMip, speck, patches, cropTop, gustAt, cloudShade, sunThrough, skySeen, lightPlant, withHaze, skyColour, fieldColour, pixelAt, pictured, closing, grain, rollsMip, patchesMip, drilled, clumpsMip, tracks, lookInto, topsAt, speckAt, ragged, lastPlants } from './shared';
+import { Fn, positionWorld, positionLocal, normalLocal, attribute, varyingProperty, vec2, vec3, vec4, float, mix, smoothstep, normalize, dot, max, min, pow, distance, length, fract, floor, exp, hash, uint, sin, cos, step, screenCoordinate, Discard, clamp, instanceIndex, mod, cross, abs, log2, exp2, property, If, Loop, Break, select, sign, cameraProjectionMatrix, cameraViewMatrix } from 'three/tsl';
+import { U, FIELD_HALF, field, terrain, terrainAt, tramline, inField, toField, cpuToField, fallen, fbmMip, speck, patches, cropTop, gustAt, cloudShade, sunThrough, skySeen, lightPlant, withHaze, skyColour, fieldColour, pixelAt, pictured, closing, grain, rollsMip, patchesMip, drilled, clumpsMip, tracks, lookInto, topsAt, rowTop, speckAt, fbm, ragged, lastPlants } from './shared';
 import { PLANE } from './patch';
 import { clearOf } from './props';
 import { TURN } from './land';
@@ -105,55 +105,69 @@ export function createGround() {
 export function createCanopy(gl: boolean) {
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
   const view = () => normalize(U.eye.sub(positionWorld));
-  // Where the line of sight ends: a place on the ground plan, and a height as a share of the crop's. `wall` is 1 on a cut side.
-  const spot = property('vec4', 'spot'), wall = property('float', 'wall');
+  // Where the line of sight ends: a place on the ground plan, and a height as a share of the crop's. `wall` is 1 on upright stems, and `solid` where the line of sight came in over laid crop.
+  const spot = property('vec4', 'spot'), wall = property('float', 'wall'), solid = property('float', 'solid');
   m.positionNode = Fn(() => vec3(positionLocal.x, terrain(positionLocal.xz).add(U.height.mul(cropTop(patches(positionLocal.xz))).mul(U.lid)), positionLocal.z))();
   m.depthNode = Fn(() => {
     const p0 = positionWorld.xz, V = view().toVar(), dist = distance(U.eye, positionWorld).toVar();
     Discard(closing(p0, dist.div(U.range), V.y).lessThan(0.001).or(inField(toField(p0)).lessThan(0.5)));
-    const tall = U.height.mul(cropTop(patches(p0))).toVar(), slant = V.xz.div(max(V.y, 0.04)).mul(tall).toVar(), run = max(length(slant), 0.01).toVar();  // metres along the ground for the whole height of the crop
-    const px = pixelAt(dist, V).toVar(), near = smoothstep(0.06, 0.3, px).oneMinus().toVar(), down = U.lid.toVar(), met = float(0).toVar(), over = float(0).toVar(); wall.assign(0);
+    const tall = U.height.mul(cropTop(patches(p0))).toVar(), slant = V.xz.div(max(V.y, 0.015)).mul(tall).toVar(), run = max(length(slant), 0.01).toVar();  // metres along the ground for the whole height of the crop
+    const px = pixelAt(dist, V).toVar(), one = U.pixel.mul(dist).toVar(), near = smoothstep(0.06, 0.3, px).oneMinus().toVar(), down = U.lid.toVar(), met = float(0).toVar(), over = float(0).toVar(); wall.assign(0); solid.assign(0);
     // Where real plants still stand it keeps below their ears, and comes up as the last of them go.
     const full = smoothstep(0.45, 1, ragged(p0, dist.div(U.range)).div(lastPlants(V.y))).mul(0.24).add(0.76).toVar();
-    down.assign(mix(full, down, near));  // from high up tufts are smaller than a pixel, so start at their usual height
-    If(V.y.greaterThan(0.04), () => {
-      Loop(10, () => {
-        const p = p0.sub(slant.mul(U.lid.sub(down))).toVar(), f = field(p).toVar(), q = toField(p).toVar(), bump = float(1).toVar(); If(near.greaterThan(0.01), () => { bump.assign(topsAt(q, px, near)); }); const top = bump.mul(full).toVar();
-        If(fallen(f, bump.sub(1).mul(0.25), float(0)).greaterThan(0.5), () => {
-          over.assign(1); down.subAssign(max(f.w.mul(0.92), 0.07).div(run)); If(down.lessThan(0.02), () => { Break(); });
-        }).Else(() => {
-          If(down.lessThanEqual(top), () => { met.assign(1); wall.assign(over.mul(smoothstep(0.02, 0.14, top.sub(down))).mul(smoothstep(0.04, 0.12, V.y))); Break(); });
-          over.assign(0); down.subAssign(clamp(down.sub(top).mul(0.7), 0.025, 0.12));
-        });
+    // Seen from low down, crop is upright: rows of stems, one behind the other, on lines fixed to the field. The lines are further apart the
+    // shallower the view, so that a few steps always reach the bottom of the ears. Every change of kind or spacing happens clump by clump.
+    const own = fbm(p0, 7).sub(0.5).toVar(), q0 = toField(p0).toVar(), away = toField(slant).negate().div(run).toVar(), upright = V.y.lessThan(own.x.mul(0.3).add(0.34)).toVar(), byX = abs(away.x).add(own.y.mul(0.5)).greaterThan(abs(away.y)).toVar();
+    const go = select(byX, away.x, away.y).toVar(), rate = run.mul(max(abs(go), 0.05)).toVar(), start = select(byX, q0.x, q0.y).mul(sign(go)).toVar();
+    const every = exp2(floor(max(log2(rate.mul(0.05).div(U.tuft)).add(own.z).add(1), 0))).toVar(), fine = smoothstep(0.4, 2, every.mul(U.tuft).mul(V.y).div(one)).toVar();  // rows closer than a pixel are level, or they would shimmer
+    down.assign(select(upright, U.lid, mix(full, U.lid, near)));  // from high up tufts are smaller than a pixel, so start at their usual height
+    // Level with the tops or below them there is nothing to look down into.
+    const level = V.y.lessThan(0.015).toVar(); If(level, () => { Discard(fallen(field(p0), float(0), float(0)).greaterThan(0.5)); down.assign(full.mul(0.9)); met.assign(1); wall.assign(1); }).Else(() => {
+    Loop(12, () => {
+      const p = p0.sub(slant.mul(U.lid.sub(down))).toVar(), f = field(p).toVar(), q = toField(p).toVar(), bump = float(1).toVar(), wide = select(down.lessThan(0.7), every.mul(2), every).toVar(), gap = wide.mul(U.tuft).toVar(), line = start.add(U.lid.sub(down).mul(rate)).div(gap).toVar();  // longer steps low down reach the floor of wheel tracks
+      If(upright, () => { bump.assign(rowTop(select(byX, q.y, q.x), floor(line.add(0.5)).mul(wide).mul(sign(go)), one).sub(1).mul(fine).add(1).mul(mix(float(1), tramline(q).mul(0.62).add(0.38), near))); }).ElseIf(near.greaterThan(0.01), () => { bump.assign(topsAt(q, px, near)); });
+      const top = bump.mul(full).toVar();
+      If(fallen(f, bump.sub(1).mul(0.25), float(0)).greaterThan(0.5), () => {
+        over.assign(1); down.subAssign(max(f.w.mul(0.92), 0.07).div(run).max(0.012)); If(down.lessThan(0.02), () => { Break(); });
+      }).Else(() => {
+        const here = over.greaterThan(0.5).or(abs(fract(line.add(0.5)).sub(0.5)).lessThan(0.03)).or(upright.not());
+        If(down.lessThanEqual(top).and(here), () => { met.assign(1); solid.assign(over); wall.assign(select(upright, float(1), over.mul(smoothstep(0.02, 0.14, top.sub(down))))); Break(); });
+        over.assign(0); down.subAssign(select(upright, floor(line.add(0.04)).add(1).sub(line).mul(gap).div(rate), clamp(down.sub(top).mul(0.7), 0.025, 0.12)));
       });
-      Discard(met.lessThan(0.5).and(over.greaterThan(0.5)));
-    }).Else(() => { down.assign(PLANE); });
-    const p = p0.sub(slant.mul(U.lid.sub(down))).toVar(); If(V.y.lessThanEqual(0.04), () => { p.assign(p0); }); spot.assign(vec4(p.x, down, p.y, full));
+    });
+    });
+    Discard(met.lessThan(0.5).and(over.greaterThan(0.5)));
+    down.assign(max(down, 0)); const p = p0.sub(select(level, vec2(0), slant.mul(U.lid.sub(down)))).toVar(); If(met.lessThan(0.5), () => { wall.assign(select(upright, float(1), float(0))); });
+    spot.assign(vec4(p.x, select(upright, mix(down, full.mul(0.9), smoothstep(0.12, 0.45, one.div(U.height)).mul(over.oneMinus())), down), p.y, full));  // once ears are smaller than a pixel, their average
     const at = vec3(p.x, positionWorld.y.sub(U.lid.sub(down).mul(tall)), p.y).add(V.mul(0.12)), clip = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(at, 1)).toVar(), z = clip.z.div(clip.w);
     return gl ? z.mul(0.5).add(0.5) : z;
   })();
   m.colorNode = Fn(() => {
     const p0 = positionWorld.xz, p = spot.xz.toVar(), q = toField(p).toVar(), V = view().toVar(), dist = distance(U.eye, positionWorld).toVar(), f = field(p).toVar(), pt = patchesMip(p0).toVar(), q0 = toField(p0).toVar();
     const px = pixelAt(dist, V).toVar(), soft = max(px.mul(0.6), 0.03), near = smoothstep(0.06, 0.3, px).oneMinus().toVar();
-    const track = tracks(q0), cut = max(fallen(f, float(0.1), float(0), soft).mul(wall.oneMinus()), closing(p0, dist.div(U.range), V.y).mul(1.25).add(weave().mul(0.25)).clamp(0, 1).oneMinus()).toVar(); Discard(cut.greaterThan(0.97));
+    const track = tracks(q0), cut = max(fallen(f, float(0.1), float(0), soft).mul(max(solid, wall).oneMinus()), closing(p0, dist.div(U.range), V.y).mul(1.25).add(weave().mul(0.25)).clamp(0, 1).oneMinus()).toVar(); Discard(cut.greaterThan(0.97));
     const flat = toField(V.xz), gust = gustAt(p0, false).mul(U.wind).toVar(), g = grain(q, px).toVar(), far = smoothstep(1, 7, dist.div(U.range)).toVar(), top = cropTop(pt).toVar(), tall = U.height.mul(top);
-    const plane = q0.sub(flat.div(max(V.y, 0.1)).mul(tall.mul(U.lid.sub(PLANE)))), met = lookInto(plane.sub(toField(U.windDir).mul(gust.mul(U.height).mul(0.3))), vec3(flat.x, V.y, flat.y));  // heads sway with each gust
+    const plane = q0.sub(flat.div(max(V.y, 0.1)).mul(tall.mul(U.lid.sub(PLANE)))), met = lookInto(plane.sub(toField(U.windDir).mul(gust.mul(U.height).mul(0.3))), vec3(flat.x, V.y, flat.y), wall);  // heads sway with each gust
     const coarse = pow(clamp(U.pixel.div(0.00079), 1, 3), 0.35).toVar(), crown0 = clamp(met.crown.mul(coarse).add(g.mul(U.speckle.x).mul(met.crown).mul(met.crown.oneMinus().add(0.35))), 0, 1);
-    // The side of a cut: single stems, some pale and some lost in shade, with the ears at their tips.
+    // Upright stems, some pale and some lost in shade. The side of a cut (`side`) shows them whole, with the ears at their tips. Further in only
+    // the tops show, in the mix of ears, leaves and stems that the pictures hold for this angle.
+    const side = solid.mul(wall).toVar(), up = spot.y.div(spot.w).toVar(), low0 = smoothstep(0.12, 0.42, V.y).oneMinus().mul(0.8).add(0.2).toVar();  // the stems grow fainter towards the angle where this way of drawing ends
     const one = U.pixel.mul(dist).toVar(), strands = speckAt(q, U.tuft.mul(0.25), one).z.sub(0.5).add(speckAt(q, U.tuft.mul(1.3), one).w.sub(0.5).mul(0.8)).mul(wall).toVar();
-    const crown = mix(crown0, smoothstep(0.6, 0.92, spot.y.add(strands.mul(0.3))), wall).toVar(), leaf = min(mix(met.leaf, float(0.2), wall), crown.oneMinus()).toVar();
-    const share01 = mix(clamp(met.high.add(spot.y.div(spot.w).sub(1).mul(0.7)), 0.03, 1.15), spot.y, wall).toVar(), y = share01.mul(tall).toVar();
+    const crown = mix(mix(crown0, clamp(met.crown.mul(up.sub(0.85).mul(2).add(strands.mul(0.9)).mul(low0).add(1)), 0, 1), wall), smoothstep(0.6, 0.92, spot.y.add(strands.mul(0.3))).mul(met.crown.mul(2).min(1)), side).toVar(), leaf = min(mix(met.leaf, met.leaf.max(0.2), side), crown.oneMinus()).toVar();
+    const share01 = mix(clamp(met.high.add(up.sub(1).mul(0.7)), 0.03, 1.15), spot.y, side).toVar(), y = share01.mul(tall).toVar();
     // Colour as crop.ts mixes it: by part, by how ripe this patch is, by clump and by drill pass.
     const unripe = smoothstep(0.42, 0.74, pt.x.mul(0.75).add(pt.z.mul(0.25))).mul(U.patchy).mul(0.75), low = smoothstep(0.05, 0.7, share01);
     const green = mix(mix(U.stem.mul(mix(vec3(0.6, 0.68, 0.5), vec3(1), low)), U.leaf.mul(share01.mul(0.4).add(0.8)), leaf.div(max(crown.oneMinus(), 0.05)).min(1)), U.green, unripe);
-    const albedo = mix(green, mix(U.crown, U.green, unripe.mul(U.ripens)), crown).mul(mix(met.tone, strands.mul(1.5).add(1.25).max(0.25), wall)).mul(pt.y.mul(0.5).add(0.76)).mul(drilled(q0)).mul(clumpsMip(q0)).mul(rollsMip(p0)).mul(g.mul(mix(U.speckle.y, U.speckle.y.mul(0.55), far)).add(1)).toVar();
+    const albedo = mix(green, mix(U.crown, U.green, unripe.mul(U.ripens)), crown).mul(mix(met.tone.mul(strands.mul(low0).add(1).max(0.2)), strands.mul(1.5).add(1).max(0.2), side)).mul(pt.y.mul(0.5).add(0.76))
+      // Broad light and dark lies flat on the field, so from low down, where each clump hides the ground behind it, hardly any of it shows.
+      .mul(mix(float(1), drilled(q0).mul(clumpsMip(q0)).mul(rollsMip(p0)), smoothstep(0.02, 0.35, V.y).mul(0.8).add(0.2))).mul(g.mul(mix(U.speckle.y, U.speckle.y.mul(0.55), far)).mul(wall.mul(-0.8).add(1)).add(1)).toVar();
     // A wave of wind tips the heads over, which shows from the sky as light running across the field.
     const T = normalize(vec3(U.windDir.x.mul(gust).mul(0.5), 1, U.windDir.y.mul(gust).mul(0.5)));
     // Tufts shade what stands behind them.
     const sunny = float(1).toVar(); If(near.greaterThan(0.01), () => { sunny.assign(spot.y.div(spot.w).sub(topsAt(q.add(toField(U.sunDir.xz).mul(U.tuft.mul(2.2))), px, near)).mul(1.3).clamp(-0.5, 0.35).mul(wall.oneMinus()).mul(near).add(1)); });
-    const sun = sunThrough(p, y, top, 2).mul(sunny), sky = skySeen(f, y, float(0), float(0));
-    const lit = lightPlant({ albedo, T, n: normalize(V.add(vec3(0, 0.9, 0))), V, sun, sky, leafy: leaf.add(crown.mul(U.ripens.mul(-0.65).add(1))), gloss: gust.mul(1.5).add(0.8), many: 1 }).mul(mix(U.match.x, U.match.y, smoothstep(0.3, 0.92, V.y))).mul(coarse).mul(track.mul(near.mul(0.6).sub(0.6)).add(1))
-      .mul(smoothstep(1, 6, dist.div(U.range)).mul(U.match.z).add(1)).mul(gust.sub(0.2).mul(far).mul(0.5).add(1));  // far off, only the sunlit tops are left to see
+    const through = sunThrough(p, y, top, 2).mul(sunny), sun = mix(through, through.mul(0.45).add(0.12), side), sky = skySeen(f, y, float(0), float(0));
+    const lit = lightPlant({ albedo, T, n: normalize(V.add(vec3(0, 0.9, 0))), V, sun, sky, leafy: leaf.add(crown.mul(U.ripens.mul(-0.65).add(1))), gloss: gust.mul(1.5).add(0.8), many: 1 }).mul(mix(mix(U.match.x, U.match.y, smoothstep(0.3, 0.92, V.y)), float(1), side)).mul(coarse).mul(track.mul(near.mul(0.6).sub(0.6)).add(1))
+      .mul(smoothstep(1, 6, dist.div(U.range)).mul(U.match.z).mul(side.oneMinus()).add(1)).mul(gust.sub(0.2).mul(far).mul(0.5).add(1));  // far off, only the sunlit tops are left to see
     return vec4(withHaze(mix(lit, fieldColour(f), U.debug.mul(0.88)), positionWorld.sub(U.eye), dist, positionWorld.y), cut.oneMinus());  // edges resolve through the pixel's four samples
   })();
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(FIELD_HALF * 2, FIELD_HALF * 2, 200, 200).rotateX(-Math.PI / 2).rotateY(-TURN), m); mesh.frustumCulled = false; return mesh;

@@ -5,7 +5,7 @@ import { pass, vec3, uv, smoothstep, mix, dot, vec4, renderOutput, screenCoordin
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { bakeMap, PLAN_N } from './field';
 import { FORMATIONS } from './formations';
-import { bakePatch, QUICK, type Patch } from './patch';
+import { bakePatch, quick, type Patch } from './patch';
 import { createProps } from './props';
 import { U, setField, mapTexture, patchTexture, setPatch, terrainAt } from './shared';
 import { CROPS } from './crops';
@@ -93,7 +93,7 @@ async function start(saved: Saved = {}) {
   // Pictures of each crop for the distance, drawn on another thread: a coarse set at once, the full one some seconds later.
   const patches: Partial<Record<CropId, { tex: THREE.DataArrayTexture; metres: Pair }>> = {}, wanted = new Set<string>();
   const keep = (id: CropId, p: Patch) => { patches[id]?.tex.dispose(); const tex = patchTexture(p); renderer.initTexture(tex); patches[id] = { tex, metres: p.metres }; if (state.crop === id) setPatch(tex, p.metres); };
-  let artist: Worker | null = null; const alone = () => { artist = null; if (!patches[state.crop]) keep(state.crop, bakePatch(CROPS[state.crop], ...QUICK)); };
+  let artist: Worker | null = null; const alone = () => { artist = null; if (!patches[state.crop]) keep(state.crop, bakePatch(CROPS[state.crop], ...quick(CROPS[state.crop]))); };
   try { artist = new Worker(new URL('./patch.worker.ts', import.meta.url), { type: 'module' }); artist.onmessage = (e: MessageEvent<{ id: CropId; patch: Patch }>) => keep(e.data.id, e.data.patch); artist.onerror = alone; } catch { /* not allowed here */ }
   const draw = (id: CropId, quick: boolean) => { const key = id + quick; if (artist && !wanted.has(key)) { wanted.add(key); artist.postMessage({ id, quick }); } };
   function picture(id: CropId) { const p = patches[id]; if (p) setPatch(p.tex, p.metres); if (!artist) return alone(); draw(id, true); draw(id, false); }
